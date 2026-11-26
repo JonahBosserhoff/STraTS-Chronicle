@@ -35,13 +35,17 @@ class SurvivalEvaluator:
     a target).
     label_scaler: Chronicle's label scaler of a regression target, or None. The metric is computed
     on the scaled values; saved predictions (prediction, ground_truth) are mapped back to the
-    original units with it, as Chronicle does (chronicle.evaluation._prediction_rows)."""
+    original units with it, as Chronicle does (chronicle.evaluation._prediction_rows).
+    save_raw_path: additionally saves the same rows without this mapping: the model output and the label
+    it was trained on (regression: scaled units; binary: logit and 0/1, survival: risk score, time and
+    event, which are never mapped, so there the two files are identical)."""
     def __init__(self, args, label_scaler=None):
         self.args = args
         self.metric = METRICS[args.target_type]
         self.label_scaler = label_scaler
 
-    def evaluate(self, model, dataset, split, train_step, save_path=None, all_days=False):
+    def evaluate(self, model, dataset, split, train_step, save_path=None, all_days=False,
+                 save_raw_path=None):
         self.args.logger.write('\nEvaluating on split = '+split+(' (all days with a target)' if all_days else ''))
         if all_days:
             draws = [dataset.all_cuts(split)]
@@ -49,7 +53,7 @@ class SurvivalEvaluator:
             draws = [(np.asarray(dataset.splits[split]), cut_days) for cut_days in dataset.eval_cuts[split]]
         bsz = self.args.eval_batch_size
         model.eval()
-        scores, predictions = [], []
+        scores, predictions, raw_predictions = [], [], []
         for draw, (eval_ind, cut_days) in enumerate(draws):
             pred, labels = [], []
             for start in range(0, len(eval_ind), bsz):
@@ -60,17 +64,19 @@ class SurvivalEvaluator:
                     pred.append(model(**batch).cpu())
             pred, labels = torch.cat(pred).numpy(), torch.cat(labels).numpy()
             scores.append(score(self.args.target_type, pred, labels))
-            if save_path is not None:
+            if save_path is not None or save_raw_path is not None:
                 if self.args.target_type=='survival':
-                    cols = {'prediction':pred, 'time':labels[:,0], 'event':labels[:,1]}
-                elif self.label_scaler is not None: # original units, as Chronicle
+                    raw_cols = {'prediction':pred, 'time':labels[:,0], 'event':labels[:,1]}
+                else:
+                    raw_cols = {'prediction':pred, 'ground_truth':labels}
+                cols = raw_cols
+                if self.args.target_type=='regression' and self.label_scaler is not None: # original units, as Chronicle
                     unscale = lambda x:self.label_scaler.inverse_transform(
                         np.asarray(x, dtype=float).reshape(-1, 1)).ravel()
                     cols = {'prediction':unscale(pred), 'ground_truth':unscale(labels)}
-                else:
-                    cols = {'prediction':pred, 'ground_truth':labels}
-                predictions.append(pd.DataFrame({'patient_id':dataset.ts_ids[eval_ind], 'draw':draw,
-                                                 'day':cut_days, **cols}))
+                ids = {'patient_id':dataset.ts_ids[eval_ind], 'draw':draw, 'day':cut_days}
+                predictions.append(pd.DataFrame({**ids, **cols}))
+                raw_predictions.append(pd.DataFrame({**ids, **raw_cols}))
         # as Chronicle, a draw whose metric is undefined (one class, constant) is left out
         defined = [s for s in scores if not np.isnan(s)]
         if len(defined)<len(scores):
@@ -84,4 +90,7 @@ class SurvivalEvaluator:
         if save_path is not None:
             pd.concat(predictions).to_csv(save_path, index=False)
             self.args.logger.write('Saved predictions to '+save_path)
+        if save_raw_path is not None:
+            pd.concat(raw_predictions).to_csv(save_raw_path, index=False)
+            self.args.logger.write('Saved raw predictions (model output, not mapped back) to '+save_raw_path)
         return result

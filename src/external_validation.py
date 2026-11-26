@@ -16,7 +16,8 @@ predictions of every day are saved for every target).
 Output in output_dir: log.txt, predictions_external.csv (columns as predictions_test.csv) and
 predictions_external_all_days.csv (every day with a target). Regression predictions
 and labels are saved in the original units, as Chronicle does: mapped back with the label scaler
-of the training run in inference.pkl (none for older runs).
+of the training run in inference.pkl (none for older runs). The same rows in the units of the model output
+are in predictions_external_raw.csv and predictions_external_all_days_raw.csv.
 """
 import argparse
 import os
@@ -71,10 +72,12 @@ model.to(args.device)
 
 evaluator = SurvivalEvaluator(args, label_scaler)
 result = evaluator.evaluate(model, dataset, 'external', train_step=None,
-                            save_path=os.path.join(cfg['output_dir'], 'predictions_external.csv'))
+                            save_path=os.path.join(cfg['output_dir'], 'predictions_external.csv'),
+                            save_raw_path=os.path.join(cfg['output_dir'], 'predictions_external_raw.csv'))
 args.logger.write('External res: '+str(result))
 # every day with a target, for every target (as main.py); the metric over all days for regression / binary only
 result = evaluator.evaluate(model, dataset, 'external', train_step=None, all_days=True,
-                            save_path=os.path.join(cfg['output_dir'], 'predictions_external_all_days.csv'))
+                            save_path=os.path.join(cfg['output_dir'], 'predictions_external_all_days.csv'),
+                            save_raw_path=os.path.join(cfg['output_dir'], 'predictions_external_all_days_raw.csv'))
 if args.target_type!='survival':
     args.logger.write('External res, all days with a target: '+str(result))

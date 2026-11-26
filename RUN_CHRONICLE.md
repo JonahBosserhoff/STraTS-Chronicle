@@ -62,7 +62,9 @@ bash scripts/train_chronicle.sbatch             # schickt alle Läufe als Job-Ar
 - **Ergebnisse** liegen in
   `outputs/chronicle/strats,…|target:<TARGET>|train_frac:1.0|run:<r>o<n>/`: `log.txt`,
   `checkpoint_best.bin`, `inference.pkl`, `predictions_test.csv` (die 10 gezogenen Tage pro
-  Patient) und `predictions_test_all_days.csv` (alle Tage mit Target). Das Endergebnis steht in
+  Patient) und `predictions_test_all_days.csv` (alle Tage mit Target), beide zusätzlich als `…_raw.csv`
+  (gleiche Zeilen, aber unskaliert = direkter Modell-Output und Label wie im Training; nur bei
+  Regression verschieden, bei Binär sind beide Logits, bei Survival Risk-Scores). Das Endergebnis steht in
   `log.txt` unter `Test res of the best checkpoint` (bei Regression/Binär zusätzlich
   `…, all days with a target`).
 - **Overall-Evaluation wie Chronicle** (C-Index für OS/TTNT, AUROC für die 6 Labs, Transfusion
@@ -200,6 +202,11 @@ sbatch scripts/external_validation.sbatch
 
 # Feature-Ablation (nur Inference): configs/ablation.yaml, dann
 sbatch scripts/ablation.sbatch
+
+# *_raw.csv in fertigen Läufen nachträglich ergänzen (nur Inference, vorhandene Dateien bleiben unverändert)
+sbatch scripts/inference.sbatch                                    # alle Läufe in outputs/chronicle
+sbatch scripts/inference.sbatch --targets label_febrile_neutropenia_21d
+sbatch scripts/inference.sbatch --run_dir '<absoluter Pfad zum Run-Ordner>'   # in Anführungszeichen (enthält |)
 ```
 
 Gelesen werden aus dem Chronicle-Ordner die drei `*_{train,val,test}.csv` (Splits, schon
@@ -252,7 +259,7 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
   `correlation` oder `auc`) statt `auprc+auroc`. Patience und Early Stopping sind wie im Original.
 - Am Ende (nur Chronicle): Der beste Checkpoint wird geladen, auf test ausgewertet und als
   `predictions_test.csv` gespeichert. Zusätzlich werden die Vorhersagen für alle Tage mit
-  Target gespeichert (`predictions_test_all_days.csv`). Bei Regression/Binär steht deren Metrik
+  Target gespeichert (`predictions_test_all_days.csv`), beide auch unskaliert (`…_raw.csv`). Bei Regression/Binär steht deren Metrik
   auch im Log, bei Survival nicht (ein C-Index über alle Tage aller Patienten ist nicht der von
   Chronicle). Daraus rechnet `overall_evaluation.py`. Wird test nicht während des Trainings
   ausgewertet, verweist die Zeile `Final test res` darauf.
@@ -285,10 +292,11 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
 |---|---|
 | `src/preprocess_chronicle.py` | Chronicle-CSVs (`*_{train,val,test}.csv`) → `data/processed/chronicle.pkl` = `[data, oc, train_ids, val_ids, test_ids]`. `data`: ein Triplet (`ts_id, day, variable, value`) pro Beobachtung, nur Features aus dem Schema. `oc`: pro Patient und Tag alle Targets, aus der ersten Zeile des Tages. Kopiert außerdem `scalers/label_scalers.pkl` nach `data/processed/chronicle_label_scalers.pkl` und schreibt die Target-Namen nach `data/processed/chronicle_targets.txt`. |
 | `src/dataset_chronicle.py` | Dataset: Historie bis zu einem Schnitt-Tag, Label des gewählten Targets an diesem Tag, Normalisierung, Batches |
-| `src/evaluator_survival.py` | Metrik je Target-Typ (C-Index / Pearson r / ROC AUC), Mittel ± Std über die Ziehungen (auf skalierten Werten), Speichern der Vorhersagen (Regression in Originaleinheiten, wie Chronicle) |
+| `src/evaluator_survival.py` | Metrik je Target-Typ (C-Index / Pearson r / ROC AUC), Mittel ± Std über die Ziehungen (auf skalierten Werten), Speichern der Vorhersagen (Regression in Originaleinheiten, wie Chronicle; `…_raw.csv` unskaliert) |
 | `src/overall_evaluation.py` | C-Index / AUROC aller Läufe in `outputs/chronicle` wie Chronicles `overall_evaluation.py` (gleiche Schwellen, 50 Ziehungen, Seed 42) → `overall_evaluation.csv` |
 | `src/external_validation.py`, `configs/external_validation.yaml`, `scripts/external_validation.sbatch` | Inference eines trainierten Modells auf einer externen Kohorte |
 | `src/ablation.py`, `configs/ablation.yaml`, `scripts/ablation.sbatch` | Feature-Ablation: Inference auf dem Test-Split mit einem Prozentsatz der Features maskiert |
+| `src/inference.py`, `scripts/inference.sbatch` | Inference fertiger Läufe auf dem Test-Split, ergänzt `predictions_test_raw.csv` und `predictions_test_all_days_raw.csv` |
 | `src/train_chronicle.py`, `configs/train_chronicle.yaml`, `scripts/train_chronicle.sbatch` | Training: Config → ein `main.py`-Lauf pro Target × Run, als SLURM-Job-Array (eine GPU pro Lauf) |
 | `scripts/preprocess_chronicle.sbatch` | SLURM: Preprocessing (CPU) |
 | `RUN_CHRONICLE.md` | diese Anleitung |
