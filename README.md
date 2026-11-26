@@ -159,7 +159,7 @@ patient and draw: `patient_id, draw, day, prediction` plus `time, event` (surviv
 time in days) or `ground_truth` (regression / binary). `day` is the cut day. `prediction` is the risk
 score (survival), the predicted value (regression) or the logit (binary).
 `predictions_test_all_days.csv` (every target) has the same columns with one row per patient
-and day with a target (`draw` 0); `overall_evaluation.py` samples days from it, as Chronicle. Its metric is
+and day with a target (`draw` 0); an overall evaluation (separate repo) samples days from it, as Chronicle. Its metric is
 logged for regression / binary targets only (a C-index over every day of every patient is not Chronicle's). Columns as in Chronicle's `predictions_test/<target>.parquet`, plus `draw`.
 As in Chronicle, regression `prediction` and `ground_truth` are mapped back to the original units
 (e.g. g/dL) with Chronicle's label scaler of the target, which `preprocess_chronicle.py` copies from
@@ -211,9 +211,8 @@ is not scored (`days_dropped_frac`), nor is a test patient without such a day (`
 test days are drawn again from the days left, with the run's seed. A cut with no time-series observation left
 before it is predicted from the static features alone (time-series embedding 0); their share is reported as
 `empty_frac`.
-Output: `ablation_results.csv` (metric per model, p and mask draw, as in the training log) and, with
-`cohort`, `ablation_overall_evaluation.csv` (metrics of `overall_evaluation.py`); details in the header of
-`src/ablation.py`.
+Output: `ablation_results.csv` (metric per model, p and mask draw, as in the training log); details in the
+header of `src/ablation.py`.
 
 ### Differences to Chronicle
 - One target per model (single head); Chronicle trains all targets jointly (multi-task).

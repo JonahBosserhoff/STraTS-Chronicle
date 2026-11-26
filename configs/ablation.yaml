@@ -42,9 +42,5 @@ seed: 2023
 eval_batch_size: 32
 # save the predictions of every percentage (as predictions_test*.csv of a training run)
 save_predictions: true
-# Cohort directory with <name of the directory>.csv (raw cohort CSV, for the sex): additionally scores the predictions
-# as src/overall_evaluation.py (C-index for OS / TTNT, AUROC with Chronicle's thresholds for the labs, ...).
-# null = only the metrics of the training log (C-index / Pearson r / ROC AUC).
-cohort: null
 
 output_dir: ../outputs/chronicle_ablation/

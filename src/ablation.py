@@ -55,18 +55,16 @@ Output in output_dir:
     ablation_results.csv             one row per model, p and mask draw: metric, std, share of masked observations,
                                      patients not scored, share of cuts without observations, source of the
                                      masked features (mask_source: "drawn" or the Chronicle file), ...
-    ablation_overall_evaluation.csv  with cohort: the metrics of overall_evaluation.py (C-index for OS / TTNT,
-                                     AUROC with Chronicle's thresholds for the labs, ...) of the same predictions
     log.txt                          (log_task<i>.txt for SLURM array task i)
-    <run folder>/                    per model: results.csv, overall_evaluation.csv, masked_features.csv
+    <run folder>/                    per model: results.csv, masked_features.csv
                                      (p, mask_draw, feature, in_model), log.txt and, with save_predictions, one folder
                                      mask<p>_draw<d>/ with predictions_test.csv and predictions_test_all_days.csv
                                      as in the training run folder
-The two CSVs in output_dir are merged from the per-model files of every model in output_dir: use a new output_dir
+ablation_results.csv in output_dir is merged from the per-model files of every model in output_dir: use a new output_dir
 for a new ablation setting.
 
 As a SLURM array (sbatch --array=0-3 scripts/ablation.sbatch) the models are split into consecutive blocks, one per
-array task; every task writes its own models and merges the CSVs at its end (the last one has all models).
+array task; every task writes its own models and merges the CSV at its end (the last one has all models).
 """
 import argparse
 import os
@@ -86,15 +84,14 @@ import yaml
 from dataset_chronicle import ChronicleDataset, STATIC_VARIS
 from evaluator_survival import SurvivalEvaluator
 from modeling_strats import Strats
-from overall_evaluation import (ALL_DAYS_NAME, DRAWS_NAME, SCALED_UNITS_WARNING, find_runs, label_tasks,
-                                load_sex, predictions_path, saved_in_scaled_units)
+from chronicle_runs import ALL_DAYS_NAME, DRAWS_NAME, SCALED_UNITS_WARNING, find_runs, saved_in_scaled_units
 from preprocess_chronicle import cohort_targets
 from utils import Logger
 
 FINISHED = 'Test res of the best checkpoint' # written by main.py after the final test evaluation
-RESULTS_NAME, OVERALL_NAME, MASKED_NAME = 'results.csv', 'overall_evaluation.csv', 'masked_features.csv'
+RESULTS_NAME, MASKED_NAME = 'results.csv', 'masked_features.csv'
 KEYS = ['results_dir', 'targets', 'runs', 'chronicle_ablation', 'percentages', 'num_mask_draws', 'include_static',
-        'seed', 'eval_batch_size', 'save_predictions', 'cohort', 'output_dir']
+        'seed', 'eval_batch_size', 'save_predictions', 'output_dir']
 # Chronicle's feature ablation (chronicle-evaluate, chronicle.cli.evaluate.ablate_features): one file per step
 CHRONICLE_NAME, CHRONICLE_COLUMNS = 'dropped_features.csv', ['fold', 'ablation_percent', 'feature']
 CHRONICLE_DIR = re.compile(r'^(?P<key>percent|fold)_(?P<value>[0-9]+(?:\.[0-9]+)?)$')
@@ -118,9 +115,8 @@ def load_config(path):
     for k in ['results_dir', 'output_dir']:
         if not (isinstance(cfg[k], str) and cfg[k]):
             fail(k+' must be a path')
-    for k in ['cohort', 'chronicle_ablation']:
-        if cfg[k] is not None and not (isinstance(cfg[k], str) and cfg[k]):
-            fail(k+' must be null or a path')
+    if cfg['chronicle_ablation'] is not None and not (isinstance(cfg['chronicle_ablation'], str) and cfg['chronicle_ablation']):
+        fail('chronicle_ablation must be null or a path')
     targets = cfg['targets']
     if targets!='all' and not (isinstance(targets, list) and len(targets)>0
                                and all(isinstance(t, str) and t for t in targets) and len(set(targets))==len(targets)):
@@ -148,8 +144,6 @@ def load_config(path):
     for k in ['include_static', 'save_predictions']:
         if not isinstance(cfg[k], bool):
             fail(k+' must be true or false')
-    if cfg['cohort'] is not None and not cfg['save_predictions']:
-        fail('cohort (overall evaluation) needs save_predictions: true')
     return cfg
 
 
@@ -365,9 +359,9 @@ def merge(output_dir, name, out_name):
 
 
 class Ablation:
-    def __init__(self, cfg, logger, device, overall_tasks, chronicle=None):
+    def __init__(self, cfg, logger, device, chronicle=None):
         """chronicle: the steps of Chronicle's feature ablation (chronicle_steps), or None to draw the features."""
-        self.cfg, self.logger, self.device, self.overall_tasks = cfg, logger, device, overall_tasks
+        self.cfg, self.logger, self.device = cfg, logger, device
         self.chronicle = chronicle
         self.dataset, self.dataset_key = None, None
 
@@ -401,7 +395,7 @@ class Ablation:
 
         out_dir = Path(cfg['output_dir'])/run_dir.name
         out_dir.mkdir(parents=True, exist_ok=True)
-        for name in [RESULTS_NAME, OVERALL_NAME, MASKED_NAME]: # results of an earlier ablation of this run
+        for name in [RESULTS_NAME, MASKED_NAME]: # results of an earlier ablation of this run
             if (out_dir/name).exists():
                 (out_dir/name).unlink()
         args.logger = Logger(str(out_dir), 'log.txt')
@@ -414,8 +408,7 @@ class Ablation:
         # every day with a target is scored and saved for every target, as main.py does
         if not (run_dir/ALL_DAYS_NAME).is_file():
             args.logger.write('WARNING: the training run has no '+ALL_DAYS_NAME+' (survival run trained before main.py '
-                              'saved it): overall_evaluation.py of the training run uses its drawn days, the ablation '
-                              'every day')
+                              'saved it): the ablation saves every day, the training run only its drawn days')
         scaled_units = saved_in_scaled_units(run_dir)
         known = list(dataset.norm['variables'])+STATIC_VARIS # every feature the model knows
         assert len(set(known))==len(known), 'Feature names occur more than once'
@@ -426,11 +419,8 @@ class Ablation:
             steps = [{'percentage':p, 'mask_draw':mask_draw, 'features':draw_masked(pool, p, mask_draw, cfg['seed']),
                       'source':None}
                      for p in cfg['percentages'] for mask_draw in range(1, cfg['num_mask_draws']+1)]
-        overall = self.overall_tasks.get(target)
-        if self.overall_tasks and overall is None:
-            args.logger.write('No overall evaluation for '+target+' (not one of the labels of overall_evaluation.py)')
 
-        rows, overall_rows, masked_rows = [], [], []
+        rows, masked_rows = [], []
         for step in steps:
             p, mask_draw, features = step['percentage'], step['mask_draw'], step['features']
             in_model = set(known)
@@ -469,7 +459,7 @@ class Ablation:
                 for name in [DRAWS_NAME, ALL_DAYS_NAME]: # of an earlier ablation of this run
                     if (step_dir/name).exists():
                         (step_dir/name).unlink()
-                with open(step_dir/'log.txt', 'w') as f: # overall_evaluation.py reads the units from here
+                with open(step_dir/'log.txt', 'w') as f: # what was masked, and the units of the predictions
                     f.write(str(p)+' % of the features masked (mask draw '+str(mask_draw)+', '+source+'), model '
                             +str(run_dir)+'\n'
                             +('WARNING: '+SCALED_UNITS_WARNING+' (as in the training run)\n' if scaled_units else ''))
@@ -487,15 +477,6 @@ class Ablation:
             args.logger.write('Test res: '+str(row))
             rows.append(row)
             write_csv(rows, out_dir/RESULTS_NAME)
-            if overall is not None:
-                label, metric, definition, score = overall
-                path = predictions_path(step_dir)
-                assert path is not None
-                overall_rows.append({'label':label, 'target':target, 'metric':metric, 'definition':definition,
-                                     'run':run, 'run_dir':run_dir.name, 'percentage':p, 'mask_draw':mask_draw,
-                                     'predictions':path.name, **score(path)})
-                args.logger.write('Overall evaluation: '+str(overall_rows[-1]))
-                write_csv(overall_rows, out_dir/OVERALL_NAME)
         args.logger.write('\nDone: '+str(out_dir))
 
 
@@ -541,11 +522,6 @@ def main():
         models = [models[i] for i in blocks[cli.task]]
     logger.write('Models: '+str([run_dir.name for _, _, run_dir in models]))
 
-    overall_tasks = {}
-    if cfg['cohort'] is not None:
-        overall_tasks = {target:(label, metric, definition, score)
-                         for label, target, metric, definition, score in label_tasks(load_sex(cfg['cohort']))}
-
     chronicle = None
     if cfg['chronicle_ablation'] is not None:
         chronicle = chronicle_steps(cfg['chronicle_ablation'], cfg['percentages'])
@@ -555,7 +531,7 @@ def main():
                      +'\n'.join(str((s['percentage'], s['mask_draw'], len(s['features']), str(s['source'])))
                                 for s in chronicle))
 
-    ablation = Ablation(cfg, logger, device, overall_tasks, chronicle)
+    ablation = Ablation(cfg, logger, device, chronicle)
     done, skipped_runs, failed = [], [], []
     for target, run, run_dir in models:
         reason = unusable(run_dir)
@@ -571,8 +547,6 @@ def main():
             failed.append(run_dir.name)
 
     num_rows = merge(output_dir, RESULTS_NAME, 'ablation_results.csv')
-    if cfg['cohort'] is not None:
-        merge(output_dir, OVERALL_NAME, 'ablation_overall_evaluation.csv')
     logger.write('\nAblated: '+str(len(done))+' models '+str(done)
                  +'\nTargets without a model (skipped): '+str(skipped_targets)
                  +'\nRuns not usable (skipped): '+str(skipped_runs)

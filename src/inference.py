@@ -33,7 +33,7 @@ from ablation import same_norm, unusable
 from dataset_chronicle import ChronicleDataset
 from evaluator_survival import SurvivalEvaluator
 from modeling_strats import Strats
-from overall_evaluation import ALL_DAYS_NAME, DRAWS_NAME, RUN_DIR_PATTERN, find_runs
+from chronicle_runs import ALL_DAYS_NAME, DRAWS_NAME, RUN_DIR_PATTERN, find_runs
 from utils import Logger
 
 KEYS = ['results_dir', 'run_dirs', 'targets', 'data_path', 'output_dir', 'eval_batch_size']

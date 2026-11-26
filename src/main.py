@@ -260,7 +260,7 @@ if __name__ == "__main__":
                                       save_path=os.path.join(args.output_dir, 'predictions_test.csv'),
                                       save_raw_path=os.path.join(args.output_dir, 'predictions_test_raw.csv'))
         args.logger.write('Test res of the best checkpoint: '+str(test_res))
-        # predictions of every day with a target (every target; overall_evaluation.py samples days from them, as
+        # predictions of every day with a target (every target; an overall evaluation can sample days from them, as
         # Chronicle). The metric over all days is logged for regression / binary only, as Chronicle scores these
         # targets; a C-index over every day of every patient is not Chronicle's C-index.
         test_res = evaluator.evaluate(model, dataset, 'test', train_step=None, all_days=True,

@@ -67,23 +67,8 @@ bash scripts/train_chronicle.sbatch             # schickt alle Läufe als Job-Ar
   Regression verschieden, bei Binär sind beide Logits, bei Survival Risk-Scores). Das Endergebnis steht in
   `log.txt` unter `Test res of the best checkpoint` (bei Regression/Binär zusätzlich
   `…, all days with a target`).
-- **Overall-Evaluation wie Chronicle** (C-Index für OS/TTNT, AUROC für die 6 Labs, Transfusion
-  und febrile Neutropenie, gleiche Schwellen, 50 Ziehungen mit Seed 42 wie Chronicles
-  `overall_evaluation.py`):
-  ```bash
-  cd src && python overall_evaluation.py --cohort <kohorten_ordner>   # liest ../outputs/chronicle
-  # externe Validierung: output_dir von external_validation.py, Kohorte = rohe CSV der externen Kohorte
-  cd src && python overall_evaluation.py --external --cohort <externe_kohorte> --results_dir ../outputs/chronicle_external
-  ```
-  Dazu 95%-Patienten-Bootstrap wie im Chronicle-Repo (`boot_ci_lo`/`boot_ci_hi`; 500 Replikate × 50
-  Tages-Ziehungen, Replikatwert = Mittel über die 50 Ziehungen; `--n_boot 0` schaltet ihn ab). Die Werte
-  der Replikate stehen in `bootstrap_replicates.csv`.
-  `<kohorten_ordner>/<ordnername>.csv` ist die rohe Kohorten-CSV (Geschlecht für AST/ALT/Kreatinin).
-  Ergebnis: eine Zeile pro Lauf in `outputs/chronicle/overall_evaluation.csv`. Die Werte weichen
-  leicht vom Log ab (dort 10 Ziehungen mit Seed 2023). Survival-Läufe (OS, TTNT), die trainiert wurden,
-  bevor `main.py` für jedes Target alle Tage gespeichert hat, haben keine
-  `predictions_test_all_days.csv`; dann werden die gezogenen Tage aus `predictions_test.csv`
-  verwendet (mit Warnung, nicht ganz vergleichbar mit Chronicle).
+- **Overall-Evaluation** (C-Index / AUROC wie Chronicle) ist nicht mehr in diesem Repo, sie läuft in
+  einem eigenen Repo auf den gespeicherten Vorhersagedateien.
 - **Vorhersagedateien wie bei Chronicle:** Spalten `patient_id, draw, day, prediction` plus
   `time, event` (Survival) bzw. `ground_truth` (Regression/Binär). Bei Regression stehen
   `prediction` und `ground_truth` in **Originaleinheiten** (z. B. g/dL). Zurückgerechnet wird mit
@@ -118,7 +103,6 @@ chronicle_ablation: null               # Ordner von Chronicles Feature-Ablation:
 percentages: [10, 20, 30, 40, 50, 60, 70, 80, 90]
 num_mask_draws: 1                      # >1: mehrere unabhängige Feature-Sets pro Prozentsatz
 include_static: true                   # age_at_diagnosis / gender_female mit maskieren
-cohort: null                           # Kohorten-Ordner: zusätzlich Metriken wie overall_evaluation.py
 output_dir: ../outputs/chronicle_ablation/
 ```
 
@@ -171,11 +155,10 @@ sbatch --array=0-3 scripts/ablation.sbatch      # auf 4 GPUs verteilt (gleicher 
 - **Ergebnis** in `output_dir`: `ablation_results.csv` (eine Zeile pro Modell, Prozentsatz und
   Mask-Draw: `metric`, `value`, `std` wie im Trainingslog, bei Regression/Binär auch
   `value_all_days`; außerdem `obs_masked_frac` = Anteil entfernter Test-Beobachtungen und
-  `empty_frac`). Mit `cohort` zusätzlich `ablation_overall_evaluation.csv` (C-Index / AUROC wie
-  `overall_evaluation.py`, mit Chronicles Schwellen). Pro Modell ein Ordner mit `results.csv`,
+  `empty_frac`). Pro Modell ein Ordner mit `results.csv`,
   `masked_features.csv`, `log.txt` und, mit `save_predictions`, den Vorhersagen pro Prozentsatz
   (`mask<p>_draw<d>/predictions_test*.csv`).
-- Die CSVs in `output_dir` werden aus allen Modell-Ordnern in `output_dir` zusammengeführt. Für
+- `ablation_results.csv` wird aus allen Modell-Ordnern in `output_dir` zusammengeführt. Für
   andere Einstellungen deshalb einen neuen `output_dir` nehmen.
 
 ## Run
@@ -260,7 +243,7 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
   `predictions_test.csv` gespeichert. Zusätzlich werden die Vorhersagen für alle Tage mit
   Target gespeichert (`predictions_test_all_days.csv`), beide auch unskaliert (`…_raw.csv`). Bei Regression/Binär steht deren Metrik
   auch im Log, bei Survival nicht (ein C-Index über alle Tage aller Patienten ist nicht der von
-  Chronicle). Daraus rechnet `overall_evaluation.py`. Wird test nicht während des Trainings
+  Chronicle). Wird test nicht während des Trainings
   ausgewertet, verweist die Zeile `Final test res` darauf.
 
 **`src/models.py`**
@@ -292,9 +275,9 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
 | `src/preprocess_chronicle.py` | Chronicle-CSVs (`*_{train,val,test}.csv`) → `data/processed/chronicle.pkl` = `[data, oc, train_ids, val_ids, test_ids]`. `data`: ein Triplet (`ts_id, day, variable, value`) pro Beobachtung, nur Features aus dem Schema. `oc`: pro Patient und Tag alle Targets, aus der ersten Zeile des Tages. Kopiert außerdem `scalers/label_scalers.pkl` nach `data/processed/chronicle_label_scalers.pkl` und schreibt die Target-Namen nach `data/processed/chronicle_targets.txt`. |
 | `src/dataset_chronicle.py` | Dataset: Historie bis zu einem Schnitt-Tag, Label des gewählten Targets an diesem Tag, Normalisierung, Batches |
 | `src/evaluator_survival.py` | Metrik je Target-Typ (C-Index / Pearson r / ROC AUC), Mittel ± Std über die Ziehungen (auf skalierten Werten), Speichern der Vorhersagen (Regression in Originaleinheiten, wie Chronicle; `…_raw.csv` unskaliert) |
-| `src/overall_evaluation.py` | C-Index / AUROC aller Läufe in `outputs/chronicle` wie Chronicles `overall_evaluation.py` (gleiche Schwellen, 50 Ziehungen, Seed 42) → `overall_evaluation.csv` |
 | `src/external_validation.py`, `configs/external_validation.yaml`, `scripts/external_validation.sbatch` | Inference eines trainierten Modells auf einer externen Kohorte |
 | `src/ablation.py`, `configs/ablation.yaml`, `scripts/ablation.sbatch` | Feature-Ablation: Inference auf dem Test-Split mit einem Prozentsatz der Features maskiert |
+| `src/chronicle_runs.py` | Run-Ordner finden (`find_runs`) und Namen der Vorhersagedateien, für `ablation.py` und `inference.py` |
 | `src/inference.py`, `configs/inference.yaml`, `scripts/inference.sbatch` | Inference fertiger Läufe auf dem Test-Split, ergänzt `predictions_test_raw.csv` und `predictions_test_all_days_raw.csv` |
 | `src/train_chronicle.py`, `configs/train_chronicle.yaml`, `scripts/train_chronicle.sbatch` | Training: Config → ein `main.py`-Lauf pro Target × Run, als SLURM-Job-Array (eine GPU pro Lauf) |
 | `scripts/preprocess_chronicle.sbatch` | SLURM: Preprocessing (CPU) |
