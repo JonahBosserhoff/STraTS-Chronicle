@@ -1,9 +1,8 @@
 #!/bin/bash
-# Inference only: adds the raw (not mapped back) test predictions to finished run folders (src/inference.py), one GPU.
-# Submit from the repo root, arguments are passed on (relative paths are relative to src/):
-#   sbatch scripts/inference.sbatch                                          # every finished run in outputs/chronicle
-#   sbatch scripts/inference.sbatch --targets label_febrile_neutropenia_21d
-#   sbatch scripts/inference.sbatch --run_dir '<run folder>'                 # quote it, the name contains |
+# Inference only: adds the raw (unscaled) test predictions to finished training runs (src/inference.py), one GPU.
+# Settings in configs/inference.yaml. Submit from the repo root:
+#   sbatch scripts/inference.sbatch
+#   CONFIG=configs/inference_other.yaml sbatch scripts/inference.sbatch   # path relative to the repo root
 #SBATCH --job-name=strats_inference
 #SBATCH --partition=gpu_nodes
 #SBATCH --gres=gpu:1
@@ -15,8 +14,10 @@
 set -eo pipefail
 cd "$SLURM_SUBMIT_DIR"
 [[ -f src/main.py ]] || { echo "Submit from the repo root (sbatch scripts/inference.sbatch)" >&2; exit 1; }
+config=${CONFIG:-configs/inference.yaml}
+[[ "$config" = /* ]] || config="$SLURM_SUBMIT_DIR/$config"
 source ~/venvs/strats/bin/activate
 export USE_TF=0   # transformers must not import TensorFlow
 cd src
 
-python inference.py "$@"
+python inference.py --config "$config"

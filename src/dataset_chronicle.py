@@ -51,7 +51,8 @@ class ChronicleDataset:
         same format, normalized with the norm of the training run, as one split 'external'."""
         if external is None:
             assert args.train_frac==1, 'The Chronicle benchmark uses the full Chronicle splits: pass --train_frac 1.0'
-            filepath = '../data/processed/'+args.dataset+'.pkl'
+            # args.data_path: another pickle (inference.py); by default the one of preprocess_chronicle.py
+            filepath = getattr(args, 'data_path', None) or '../data/processed/'+args.dataset+'.pkl'
             data, oc, train_ids, val_ids, test_ids = pickle.load(open(filepath,'rb'))
             assert 'day' in oc.columns, filepath+' is in the old OS-only format: re-run preprocess_chronicle.py'
             args.logger.write('\nPreparing dataset '+args.dataset)

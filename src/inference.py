@@ -1,20 +1,20 @@
 """Inference only: adds the raw test predictions to finished run folders of main.py --dataset chronicle.
 
-For every run the best checkpoint is evaluated on the test split exactly as at the end of main.py (same days:
-seed and num_eval_draws of the run, everything from its inference.pkl), and
+Settings in configs/inference.yaml (which runs, data, where to write). For every run the best checkpoint is
+evaluated on the test split exactly as at the end of main.py: the model (checkpoint_best.bin) and everything else
+(hyperparameters, target, seed and num_eval_draws of the test days, normalization, label scaler) come from the run
+folder (inference.pkl), the data from data_path. Written (into the run folder, or <output_dir>/<run folder name>/):
 
-    predictions_test_raw.csv             (next to predictions_test.csv)
-    predictions_test_all_days_raw.csv    (next to predictions_test_all_days.csv)
+    predictions_test_raw.csv             (same rows as predictions_test.csv)
+    predictions_test_all_days_raw.csv    (same rows as predictions_test_all_days.csv)
+    log_inference.txt
 
-are written: same rows and columns, but in the units of the model output instead of mapped back with the label
-scaler (evaluator_survival.py). Nothing else in the run folder is changed, the log goes to log_inference.txt.
-Each existing predictions file must be reproduced, otherwise the raw file is not written and the run is reported as
-failed (e.g. chronicle.pkl was preprocessed again since the training).
+in the units of the model output instead of mapped back with the label scaler (evaluator_survival.py). Nothing else
+is changed. Each existing predictions file of the run must be reproduced, otherwise the raw file is not written and
+the run is reported as failed (e.g. data_path is not the data the run was trained on).
 
-    cd src && python inference.py                                     # every finished run in ../outputs/chronicle
-    cd src && python inference.py --targets label_febrile_neutropenia_21d
-    cd src && python inference.py --run_dir '<run folder>'            # one run; quote it, the name contains |
-On the cluster: sbatch scripts/inference.sbatch, with the same arguments.
+    cd src && python inference.py --config ../configs/inference.yaml
+On the cluster: sbatch scripts/inference.sbatch
 """
 import argparse
 import pickle
@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+import yaml
 
 from ablation import same_norm, unusable
 from dataset_chronicle import ChronicleDataset
@@ -34,6 +35,61 @@ from evaluator_survival import SurvivalEvaluator
 from modeling_strats import Strats
 from overall_evaluation import ALL_DAYS_NAME, DRAWS_NAME, RUN_DIR_PATTERN, find_runs
 from utils import Logger
+
+KEYS = ['results_dir', 'run_dirs', 'targets', 'data_path', 'output_dir', 'eval_batch_size']
+
+
+def load_config(path):
+    """The config, checked: every key present, no unknown key, every value of the right type."""
+    with open(path) as f:
+        cfg = yaml.safe_load(f)
+    def fail(message):
+        raise SystemExit('Error in '+path+': '+message)
+    if not isinstance(cfg, dict):
+        fail('not a YAML mapping')
+    missing, unknown = [k for k in KEYS if k not in cfg], [k for k in cfg if k not in KEYS]
+    if missing or unknown:
+        fail('missing keys '+str(missing)+', unknown keys '+str(unknown)+' (expected '+str(KEYS)+')')
+    def is_list_of_str(x):
+        return isinstance(x, list) and len(x)>0 and all(isinstance(t, str) and t for t in x) and len(set(x))==len(x)
+    if cfg['run_dirs'] is not None and not is_list_of_str(cfg['run_dirs']):
+        fail('run_dirs must be null or a non-empty list of distinct run folders')
+    if cfg['targets']!='all' and not is_list_of_str(cfg['targets']):
+        fail('targets must be "all" or a non-empty list of distinct target names')
+    if cfg['run_dirs'] is not None and cfg['targets']!='all':
+        fail('targets selects runs of results_dir: with run_dirs, set targets: all')
+    for k in ['results_dir', 'data_path']:
+        if not (isinstance(cfg[k], str) and cfg[k]):
+            fail(k+' must be a path')
+    if cfg['output_dir'] is not None and not (isinstance(cfg['output_dir'], str) and cfg['output_dir']):
+        fail('output_dir must be null or a path')
+    if not (isinstance(cfg['eval_batch_size'], int) and not isinstance(cfg['eval_batch_size'], bool)
+            and cfg['eval_batch_size']>=1):
+        fail('eval_batch_size must be an integer >= 1')
+    if not Path(cfg['data_path']).is_file():
+        fail('data_path '+cfg['data_path']+' does not exist')
+    return cfg
+
+
+def select_runs(cfg):
+    """(target, run folder) of every run of the config."""
+    if cfg['run_dirs'] is not None:
+        runs = []
+        for run_dir in cfg['run_dirs']:
+            run_dir = Path(run_dir.rstrip('/'))
+            match = RUN_DIR_PATTERN.search(run_dir.name)
+            if match is None or not run_dir.is_dir():
+                raise SystemExit('Not a run folder of main.py --dataset chronicle: '+str(run_dir))
+            runs.append((match['target'], run_dir))
+        return runs
+    if not Path(cfg['results_dir']).is_dir():
+        raise SystemExit('results_dir '+cfg['results_dir']+' does not exist')
+    runs = [(target, run_dir) for target, _, run_dir in find_runs(Path(cfg['results_dir']))
+            if cfg['targets']=='all' or target in cfg['targets']]
+    if not runs:
+        raise SystemExit('No run folders'+(' of '+str(cfg['targets']) if cfg['targets']!='all' else '')
+                         +' in '+cfg['results_dir'])
+    return runs
 
 
 def raw_name(name):
@@ -56,25 +112,27 @@ def check_reproduced(old_path, new_path):
 
 def get_dataset(args, cache):
     """The test data of a run, reused for the next run of the same target."""
-    key = (args.dataset, args.target, args.train_frac, args.seed, args.num_eval_draws, args.max_obs)
+    key = (args.data_path, args.target, args.train_frac, args.seed, args.num_eval_draws, args.max_obs)
     if cache.get('key')!=key:
         cache.clear() # free the previous one first
         cache.update(dataset=ChronicleDataset(args), key=key)
     return cache['dataset']
 
 
-def infer(target, run_dir, device, cache):
+def infer(cfg, target, run_dir, device, cache):
     with open(run_dir/'inference.pkl', 'rb') as f:
         saved = pickle.load(f)
     args = argparse.Namespace(**saved['args'])
     assert args.target==target, 'inference.pkl is for target '+args.target+', the folder name says '+target
     trained = (args.target_type, args.V, args.D)
-    args.logger = Logger(str(run_dir), 'log_inference.txt')
-    args.logger.write('\nInference of '+str(run_dir))
-    args.device = device
+    out_dir = run_dir if cfg['output_dir'] is None else Path(cfg['output_dir'])/run_dir.name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    args.logger = Logger(str(out_dir), 'log_inference.txt')
+    args.logger.write('\nInference of '+str(run_dir)+'\n'+str(cfg))
+    args.device, args.data_path, args.eval_batch_size = device, cfg['data_path'], cfg['eval_batch_size']
     dataset = get_dataset(args, cache)
     assert dataset.args.target_type==trained[0] and same_norm(dataset.norm, saved['norm']), \
-        'data/processed/chronicle.pkl differs from the one of this run (inference.pkl): preprocessed again?'
+        cfg['data_path']+' is not the data of this run (normalization differs from inference.pkl)'
     args.target_type, args.V, args.D = trained
 
     model = Strats(args)
@@ -90,32 +148,17 @@ def infer(target, run_dir, device, cache):
                 check_reproduced(run_dir/name, tmp/name)
             else:
                 args.logger.write('WARNING: no '+name+' in the run folder to compare with')
-            shutil.copyfile(tmp/raw_name(name), run_dir/raw_name(name))
+            shutil.copyfile(tmp/raw_name(name), out_dir/raw_name(name))
             args.logger.write('Test res'+(' (all days)' if all_days else '')+': '+str(res)
-                              +', written: '+str(run_dir/raw_name(name)))
+                              +', written: '+str(out_dir/raw_name(name)))
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--results_dir', type=str, default='../outputs/chronicle')
-    parser.add_argument('--run_dir', type=str, default=None, help='only this run folder (instead of results_dir)')
-    parser.add_argument('--targets', type=str, nargs='+', default=None, help='only these targets of results_dir')
-    cli = parser.parse_args()
-    if cli.run_dir is not None:
-        if cli.targets is not None:
-            parser.error('--targets only applies to --results_dir, not to --run_dir')
-        run_dir = Path(cli.run_dir)
-        match = RUN_DIR_PATTERN.search(run_dir.name)
-        if match is None or not run_dir.is_dir():
-            parser.error('Not a run folder of main.py --dataset chronicle: '+cli.run_dir)
-        runs = [(match['target'], run_dir)]
-    else:
-        if not Path(cli.results_dir).is_dir():
-            parser.error('--results_dir '+cli.results_dir+' does not exist')
-        runs = [(target, run_dir) for target, _, run_dir in find_runs(Path(cli.results_dir))
-                if cli.targets is None or target in cli.targets]
-        if not runs:
-            parser.error('No run folders'+(' of these targets' if cli.targets else '')+' in '+cli.results_dir)
+    parser.add_argument('--config', type=str, default='../configs/inference.yaml')
+    cfg = load_config(parser.parse_args().config)
+    runs = select_runs(cfg)
+    print('Runs: '+str([run_dir.name for _, run_dir in runs]))
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     cache, done, skipped, failed = {}, [], [], []
@@ -126,7 +169,7 @@ def main():
             skipped.append(run_dir.name)
             continue
         try:
-            infer(target, run_dir, device, cache)
+            infer(cfg, target, run_dir, device, cache)
             done.append(run_dir.name)
         except Exception:
             print('ERROR: inference of '+run_dir.name+' failed:\n'+traceback.format_exc())

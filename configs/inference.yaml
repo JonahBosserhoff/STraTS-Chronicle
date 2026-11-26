@@ -1,0 +1,26 @@
+# Inference only: adds the raw (unscaled) test predictions to finished training runs of main.py --dataset chronicle
+# (src/inference.py). From the repo root:
+#   sbatch scripts/inference.sbatch
+#   CONFIG=configs/inference_other.yaml sbatch scripts/inference.sbatch   # path relative to the repo root
+# (or: cd src && python inference.py --config ../configs/inference.yaml)
+# Relative paths are relative to src/.
+#
+# Everything about the model comes from each run folder: checkpoint_best.bin (weights) and inference.pkl
+# (hyperparameters, target, seed and num_eval_draws of the test days, normalization, label scaler). These are not
+# set here, so that the existing predictions_test*.csv of the run are reproduced exactly (checked).
+
+# which runs: run_dirs (a list of run folders) or, if null, every finished run in results_dir (of these targets)
+results_dir: ../outputs/chronicle
+run_dirs: null
+#  - "../outputs/chronicle/strats,num_layers:2,hid_dim:64,num_heads:16,dropout:0.2,attention_dropout:0.2,lr:0.0005|target:label_febrile_neutropenia_21d|train_frac:1.0|run:1o1"
+targets: all                     # or a list, e.g. [label_febrile_neutropenia_21d, OS]; only with run_dirs: null
+
+# the preprocessed cohort the runs were trained on (output of preprocess_chronicle.py); its test split is predicted
+data_path: ../data/processed/chronicle.pkl
+
+# where to write predictions_test_raw.csv, predictions_test_all_days_raw.csv and log_inference.txt:
+# null = into each run folder, else into <output_dir>/<run folder name>/
+output_dir: null
+
+# only speed / memory, the predictions do not depend on it
+eval_batch_size: 32

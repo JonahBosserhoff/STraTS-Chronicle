@@ -204,9 +204,8 @@ sbatch scripts/external_validation.sbatch
 sbatch scripts/ablation.sbatch
 
 # *_raw.csv in fertigen Läufen nachträglich ergänzen (nur Inference, vorhandene Dateien bleiben unverändert)
-sbatch scripts/inference.sbatch                                    # alle Läufe in outputs/chronicle
-sbatch scripts/inference.sbatch --targets label_febrile_neutropenia_21d
-sbatch scripts/inference.sbatch --run_dir '<absoluter Pfad zum Run-Ordner>'   # in Anführungszeichen (enthält |)
+# Läufe, Datenpfad und Ausgabeordner in configs/inference.yaml, dann
+sbatch scripts/inference.sbatch
 ```
 
 Gelesen werden aus dem Chronicle-Ordner die drei `*_{train,val,test}.csv` (Splits, schon
@@ -296,7 +295,7 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
 | `src/overall_evaluation.py` | C-Index / AUROC aller Läufe in `outputs/chronicle` wie Chronicles `overall_evaluation.py` (gleiche Schwellen, 50 Ziehungen, Seed 42) → `overall_evaluation.csv` |
 | `src/external_validation.py`, `configs/external_validation.yaml`, `scripts/external_validation.sbatch` | Inference eines trainierten Modells auf einer externen Kohorte |
 | `src/ablation.py`, `configs/ablation.yaml`, `scripts/ablation.sbatch` | Feature-Ablation: Inference auf dem Test-Split mit einem Prozentsatz der Features maskiert |
-| `src/inference.py`, `scripts/inference.sbatch` | Inference fertiger Läufe auf dem Test-Split, ergänzt `predictions_test_raw.csv` und `predictions_test_all_days_raw.csv` |
+| `src/inference.py`, `configs/inference.yaml`, `scripts/inference.sbatch` | Inference fertiger Läufe auf dem Test-Split, ergänzt `predictions_test_raw.csv` und `predictions_test_all_days_raw.csv` |
 | `src/train_chronicle.py`, `configs/train_chronicle.yaml`, `scripts/train_chronicle.sbatch` | Training: Config → ein `main.py`-Lauf pro Target × Run, als SLURM-Job-Array (eine GPU pro Lauf) |
 | `scripts/preprocess_chronicle.sbatch` | SLURM: Preprocessing (CPU) |
 | `RUN_CHRONICLE.md` | diese Anleitung |
