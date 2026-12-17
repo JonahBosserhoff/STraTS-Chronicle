@@ -141,10 +141,19 @@ def split_csv(fraction_dir, split):
 
 
 def patient_list(folder, split):
-    """The patients of a split as Chronicle wrote them: splits/<split>_patients.csv (or <split>_patients.csv)."""
+    """The patients of a split as Chronicle wrote them: splits/<split>_patients.csv (or <split>_patients.csv), with the
+    column patient_id, or (older versions of Chronicle's make_datasets.py, an unnamed pandas Series) the only column,
+    named "0"."""
     for path in [folder/'splits'/(split+'_patients.csv'), folder/(split+'_patients.csv')]:
         if path.is_file():
-            ids = pd.read_csv(path)['patient_id']
+            df = pd.read_csv(path)
+            if 'patient_id' in df.columns:
+                ids = df['patient_id']
+            elif list(df.columns)==['0']:
+                ids = df['0']
+            else:
+                raise SystemExit(str(path)+': expected a column patient_id (or only the column "0" of an unnamed '
+                                 'pandas Series), found '+str(list(df.columns)))
             if ids.isna().any() or ids.duplicated().any():
                 raise SystemExit(str(path)+': missing or duplicate patient ids')
             return as_ids(ids)
