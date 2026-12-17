@@ -203,6 +203,10 @@ hyperparameters: ...                             # wie configs/train_chronicle.y
 - **Ergebnisse** in `outputs/chronicle/patient_ablation/ablation_<f>/<Run-Ordner>/`, wie ein normaler
   Trainingslauf, plus `data_source.json` (auf welchen Daten trainiert wurde). Fraktion 1.0 sind die
   normalen Läufe in `outputs/chronicle/`.
+- **Gleiche Testdaten prüfen** (ohne Training, sobald die Vorbereitungs-Jobs fertig sind):
+  `sbatch scripts/check_patient_ablation.sbatch`. Für jede Fraktion × Label werden Testpatienten und die
+  10 gezogenen Testtage mit dem normalen Lauf verglichen (`OK`/`DIFF` pro Zeile in
+  `check_patient_ablation-<job>.out`).
 - **Nach einem Fehler einfach nochmal abschicken:** Ein Lauf wird nur übersprungen, wenn er fertig ist
   und auf genau den aktuellen Daten trainiert wurde. Sonst wird er neu trainiert (neues `log.txt`).
 
