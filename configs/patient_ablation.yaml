@@ -1,0 +1,58 @@
+# Patient ablation of STraTS: trained on every dataset of Chronicle's patient ablation, i.e. on exactly the same
+# train / val / test patients as Chronicle at every fraction (details in the header of src/patient_ablation.py).
+# One command, from the repo root (with bash, not sbatch):
+#   bash scripts/patient_ablation.sbatch           # checks, then submits preprocessing + training of everything
+#   bash scripts/patient_ablation.sbatch --list    # checks and lists the training runs, submits nothing
+#   CONFIG=configs/other.yaml bash scripts/patient_ablation.sbatch
+# Relative paths are relative to src/.
+
+# Chronicle's patient-ablation datasets (ablation_data of Chronicle's analysis/ablation/config.yaml): one folder
+# ablation_<f> per fraction, written by Chronicle's  python -m analysis.ablation.make_datasets --mode patient
+chronicle_ablation_data: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/ablation_study_patients_17_06
+# the global-format schema (feature vocabulary), the same as for the full cohort
+global_format: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/global_format_essen_12_03.csv
+# optional, only checked: the full Chronicle cohort (chronicle-preprocess folder with splits/); a warning if the val /
+# test patients of the ablation datasets are not those of the full cohort (fraction 1.0). null = not checked
+chronicle_cohort: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/essen_new_labels
+
+# null = every fraction in chronicle_ablation_data (0.1 ... 0.9), or a list, e.g. [0.1, 0.5].
+# Fraction 1.0 are the normal training runs (outputs/chronicle).
+fractions: null
+
+# where the preprocessed fractions go (ablation_<f>.pkl, ...)
+data_dir: ../data/processed/patient_ablation
+
+# Targets (labels): "all" = every target of the ablation datasets, or a list, e.g. [OS, TTNT]
+targets: all
+# Runs per fraction and target: a different training seed per run (--run <r>o<num_runs>, seed = seed + r).
+# 1 = one run per fraction and target, as Chronicle's ablation (run 1o1 has the seed of run 1o5 of the full training).
+num_runs: 1
+# only some of these runs, e.g. [2]; null = all runs 1..num_runs
+runs: null
+
+# at most this many training runs (GPUs) at the same time
+max_parallel: 4
+
+# false: a run that has already finished (outputs/chronicle/patient_ablation/ablation_<f>/<run folder>/log.txt) is
+# skipped, so the same command can simply be submitted again after a failure; true: every run is trained again
+overwrite: false
+
+# Arguments of src/main.py (--<name> <value>; null = default of main.py): the same as configs/train_chronicle.yaml,
+# so that only the train patients differ from the full training. dataset, target, run, train_frac, data_path and
+# output_dir_prefix are set by src/patient_ablation.py.
+hyperparameters:
+  model_type: strats
+  hid_dim: 64
+  num_layers: 2
+  num_heads: 16
+  dropout: 0.2
+  attention_dropout: 0.2
+  lr: 0.0005
+  max_epochs: 50
+  patience: 10
+  train_batch_size: 16
+  eval_batch_size: 32
+  max_obs: 880
+  num_eval_draws: 10
+  seed: 2023
+  eval_during_training: eval_train

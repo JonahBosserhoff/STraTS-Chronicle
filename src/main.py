@@ -73,6 +73,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--num_eval_draws', type=int, default=10)
     ## chronicle: the target to predict, one head: OS, TTNT, any label_* column of the cohort
     parser.add_argument('--target', type=str, default='OS')
+    ## chronicle: the preprocessed cohort (preprocess_chronicle.py --out), e.g. one dataset of the patient ablation;
+    ## its label scalers are read from next to it (<name>_label_scalers.pkl). None = ../data/processed/chronicle.pkl
+    parser.add_argument('--data_path', type=str, default=None)
     ## splits evaluated at every validation besides val (comma-separated, '' for none). Only val
     ## selects the checkpoint, and evaluation draws no random numbers, so leaving out test changes
     ## neither training nor the final test result (with --dataset chronicle the best checkpoint is
@@ -119,6 +122,7 @@ if __name__ == "__main__":
     eval_splits = [s for s in args.eval_during_training.split(',') if s]
     assert set(eval_splits)<={'eval_train', 'test'} and (chronicle or eval_splits==['eval_train', 'test']), \
         '--eval_during_training: subset of eval_train,test, and only with --dataset chronicle'
+    assert chronicle or args.data_path is None, '--data_path only with --dataset chronicle'
     if chronicle:
         assert args.model_type in ['strats', 'istrats'] and not args.pretrain \
             and args.load_ckpt_path is None, 'chronicle: only supervised STraTS / iSTraTS'
@@ -128,7 +132,8 @@ if __name__ == "__main__":
         # on the scaled values, as in Chronicle.
         label_scaler = None
         if args.target_type=='regression':
-            scaler_path = '../data/processed/'+args.dataset+'_label_scalers.pkl'
+            scaler_path = (os.path.splitext(args.data_path)[0] if args.data_path is not None
+                           else '../data/processed/'+args.dataset)+'_label_scalers.pkl'
             if not os.path.exists(scaler_path):
                 args.logger.write('WARNING: '+scaler_path+' not found (re-run preprocess_chronicle.py): '
                                   'predictions are saved in the scaled units')
