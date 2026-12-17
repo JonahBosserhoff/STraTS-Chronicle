@@ -1,28 +1,30 @@
-# Patient ablation of STraTS: trained on every dataset of Chronicle's patient ablation, i.e. on exactly the same
-# train / val / test patients as Chronicle at every fraction (details in the header of src/patient_ablation.py).
+# Patient ablation of STraTS: trained on the data of the normal STraTS runs (data_path) with only the train patients of
+# each fraction of Chronicle's patient ablation, i.e. on the same train patients as Chronicle at every fraction; val and
+# test are those of the normal runs (details in the header of src/patient_ablation.py).
 # One command, from the repo root (with bash, not sbatch):
-#   bash scripts/patient_ablation.sbatch           # checks, then submits preprocessing + training of everything
+#   bash scripts/patient_ablation.sbatch           # checks, then submits data preparation + training of everything
 #   bash scripts/patient_ablation.sbatch --list    # checks and lists the training runs, submits nothing
 #   CONFIG=configs/other.yaml bash scripts/patient_ablation.sbatch
 # Relative paths are relative to src/.
 
-# Chronicle's patient-ablation datasets (ablation_data of Chronicle's analysis/ablation/config.yaml): one folder
-# ablation_<f> per fraction, written by Chronicle's  python -m analysis.ablation.make_datasets --mode patient
-chronicle_ablation_data: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/ablation_study_patients_17_06
-# the global-format schema (feature vocabulary), the same as for the full cohort
-global_format: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/global_format_essen_12_03.csv
-# optional, only checked: the full Chronicle cohort (chronicle-preprocess folder with splits/); a warning if the val /
-# test patients of the ablation datasets are not those of the full cohort (fraction 1.0). null = not checked
-chronicle_cohort: /homes/jbosserhoff/Longitudinal_Essen_Munich/datasets/essen_new_labels
+# the data of the normal STraTS runs (the pickle of scripts/preprocess_chronicle.sbatch); observations, targets, val /
+# test patients and label scalers (chronicle_label_scalers.pkl next to it) are used unchanged
+data_path: ../data/processed/chronicle.pkl
 
-# null = every fraction in chronicle_ablation_data (0.1 ... 0.9), or a list, e.g. [0.1, 0.5].
+# REQUIRED, no default: the folder of Chronicle's CURRENT patient ablation, the one Chronicle's ablation runs were
+# trained with. Only the patient lists are read from it: one folder ablation_<f> per fraction with train_patients.csv,
+# val_patients.csv, test_patients.csv (in splits/ or directly). Its val / test patients must be exactly those of
+# data_path (checked; otherwise the training does not start). null = nothing is submitted (error message).
+patient_lists: null
+
+# null = every fraction in patient_lists (0.1 ... 0.9), or a list, e.g. [0.1, 0.5].
 # Fraction 1.0 are the normal training runs (outputs/chronicle).
 fractions: null
 
-# where the preprocessed fractions go (ablation_<f>.pkl, ...)
+# where the data of each fraction go (ablation_<f>.pkl, ...)
 data_dir: ../data/processed/patient_ablation
 
-# Targets (labels): "all" = every target of the ablation datasets, or a list, e.g. [OS, TTNT]
+# Targets (labels): "all" = every target of data_path, or a list, e.g. [OS, TTNT]
 targets: all
 # Runs per fraction and target: a different training seed per run (--run <r>o<num_runs>, seed = seed + r).
 # 1 = one run per fraction and target, as Chronicle's ablation (run 1o1 has the seed of run 1o5 of the full training).
@@ -33,12 +35,12 @@ runs: null
 # at most this many training runs (GPUs) at the same time
 max_parallel: 4
 
-# false: a run that has already finished (outputs/chronicle/patient_ablation/ablation_<f>/<run folder>/log.txt) is
-# skipped, so the same command can simply be submitted again after a failure; true: every run is trained again
+# false: a run that has already finished on exactly the current data is skipped, so the same command can simply be
+# submitted again after a failure; true: every run is trained again
 overwrite: false
 
 # Arguments of src/main.py (--<name> <value>; null = default of main.py): the same as configs/train_chronicle.yaml,
-# so that only the train patients differ from the full training. dataset, target, run, train_frac, data_path and
+# so that only the train patients differ from the normal training. dataset, target, run, train_frac, data_path and
 # output_dir_prefix are set by src/patient_ablation.py.
 hyperparameters:
   model_type: strats

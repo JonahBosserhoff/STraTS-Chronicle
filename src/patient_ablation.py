@@ -1,10 +1,11 @@
-"""Patient ablation of STraTS on the Chronicle cohort: STraTS is trained on every dataset of Chronicle's patient
-ablation (Chronicle: python -m analysis.ablation.make_datasets --mode patient), so that STraTS and Chronicle see
-exactly the same patients at every fraction. One command, from the repo root:
+"""Patient ablation of STraTS on the Chronicle cohort: STraTS is trained on the data of the normal STraTS runs
+(data_path, the pickle of preprocess_chronicle.py) with only the train patients of each fraction of Chronicle's patient
+ablation, so that STraTS and Chronicle are trained on the same patients at every fraction. One command, from the repo
+root:
 
-    bash scripts/patient_ablation.sbatch           # checks the inputs, then submits the preprocessing (one CPU job
-                                                   # per fraction) and the training (one GPU job per fraction x
-                                                   # target x run, starts when the preprocessing has succeeded)
+    bash scripts/patient_ablation.sbatch           # checks the inputs, then submits the data preparation (one CPU
+                                                   # job per fraction) and the training (one GPU job per fraction x
+                                                   # target x run, starts when the preparation has succeeded)
     bash scripts/patient_ablation.sbatch --list    # checks the inputs and lists the training runs, submits nothing
 
 Settings in configs/patient_ablation.yaml (relative paths relative to src/). Used by the scripts, from src/:
@@ -12,35 +13,40 @@ Settings in configs/patient_ablation.yaml (relative paths relative to src/). Use
     python patient_ablation.py --config ../configs/patient_ablation.yaml --check        # check the inputs
     python patient_ablation.py --config ../configs/patient_ablation.yaml --count        # "<#fractions> <#runs> <max_parallel>"
     python patient_ablation.py --config ../configs/patient_ablation.yaml --list         # the training runs
-    python patient_ablation.py --config ../configs/patient_ablation.yaml --prepare <i>  # preprocess fraction i
+    python patient_ablation.py --config ../configs/patient_ablation.yaml --prepare <i>  # data of fraction i
     python patient_ablation.py --config ../configs/patient_ablation.yaml --task <i>     # train run i
 
-Data. chronicle_ablation_data is Chronicle's ablation_data folder: one folder ablation_<f> per fraction f with
-ablation_<f>_{train,val,test}.csv (a random f of Chronicle's train patients, Chronicle's val and test patients, scaled
-with scalers fitted on these train patients, as Chronicle was trained on them) and splits/{train,val,test}_patients.csv.
-STraTS reads these very CSVs (preprocess_chronicle.py, as for the full cohort), so the train, val and test patients
-and the scaling of every fraction are those of Chronicle's run of that fraction; nothing is drawn here. Folders
-ablation_missing_* (Chronicle's data ablation) are not fractions and are ignored.
+Data. data_path is the pickle the normal STraTS runs were trained on (default ../data/processed/chronicle.pkl): its
+observations, targets, val and test patients are used unchanged, and so are its label scalers
+(<data_path without .pkl>_label_scalers.pkl, to save regression predictions in the original units). Only the train
+patients change: patient_lists is the folder of Chronicle's patient ablation with one folder ablation_<f> per fraction
+f and in it (splits/ or directly) train_patients.csv, val_patients.csv and test_patients.csv (column patient_id, or the
+only column "0" as older versions of Chronicle's make_datasets.py wrote them). Nothing is drawn here. The train
+patients of fraction f are those of Chronicle's train_patients.csv. Folders ablation_missing_* (Chronicle's data
+ablation) are not fractions and are ignored. Everything else (normalization statistics of STraTS, the vocabulary,
+max_day) is computed by main.py from the train patients of the fraction, as in the normal run from all train patients.
 
-Checked before anything is submitted (--check): every fraction has its three CSVs and patient lists, val and test are
-the same patients in every fraction, no train patient is a val or test patient, every fraction has the same targets;
-with chronicle_cohort, also that val and test are those of the full cohort (a warning otherwise). Checked after the
-preprocessing of a fraction: the patients of every split of the pickle are patients of Chronicle's list of that split
-(patients whose rows are all outside the global-format schema drop out, as in the full preprocessing; their number is
-printed and saved in _source.json). As in the full training, main.py then drops per target the patients without a
-time-series observation or without a day with a target (counted in its log.txt).
+Checked before anything is submitted (--check): data_path and its target list exist, every fraction has its patient
+lists, Chronicle's val and test patients are the same in every fraction, no train patient is a val or test patient.
+Checked in the preparation of each fraction (against the pickle; a failure stops the training): Chronicle's val and test
+patients are exactly the val and test patients of the pickle, and every train patient of the fraction is a train
+patient of the pickle. A patient of Chronicle's lists who is not in the pickle at all (preprocess_chronicle.py drops a
+patient without any feature of the schema) is the only allowed difference; their number is printed and saved. As in
+the normal training, main.py then drops per target the patients without a time-series observation or without a day
+with a target (counted in its log.txt).
 
-Preprocessed data in data_dir: ablation_<f>.pkl, ablation_<f>_label_scalers.pkl (Chronicle's label scalers of that
-fraction: regression predictions are saved in the original units with them), ablation_<f>_targets.txt and
-ablation_<f>_source.json (the Chronicle files it was made from, written last). A fraction is preprocessed again only
-if one of its Chronicle files changed (path, size or modification time).
+Prepared data in data_dir: ablation_<f>.pkl (= data_path with only the train patients of the fraction; the rows of the
+other train patients removed), ablation_<f>_label_scalers.pkl (a copy of those of data_path), ablation_<f>_targets.txt
+and ablation_<f>_source.json (the files it was made from: path, size, modification time; written last). A fraction is
+prepared again only if one of these files changed.
 
 Training: every fraction x target x run is one run of main.py --dataset chronicle --data_path <data_dir>/ablation_<f>.pkl
 with the hyperparameters of the config, run tag <r>o<num_runs> (seed = seed + r), as train_chronicle.py does for the
-full cohort. Output: ../outputs/chronicle/patient_ablation/ablation_<f>/<run folder, named as in outputs/chronicle>/
-(log.txt, checkpoint_best.bin, inference.pkl, predictions_test*.csv). A run already finished ("Test res of the best
-checkpoint" in its log.txt) is skipped, unless overwrite: true. Fraction 1.0 = the normal training runs in
-outputs/chronicle (the full cohort).
+normal runs. Output: ../outputs/chronicle/patient_ablation/ablation_<f>/<run folder, named as in outputs/chronicle>/
+(log.txt, checkpoint_best.bin, inference.pkl, predictions_test*.csv, data_source.json = the _source.json of the data it
+was trained on). A run is skipped only if it has finished ("Test res of the best checkpoint" in its log.txt) on exactly
+the current data (its data_source.json), unless overwrite: true; otherwise its log.txt is started anew. Fraction 1.0 =
+the normal training runs in outputs/chronicle.
 """
 import argparse
 import json
@@ -48,27 +54,27 @@ import os
 import pickle
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
-from preprocess_chronicle import target_columns
+from preprocess_chronicle import cohort_targets
 from train_chronicle import is_int, main_args
 
 SRC = Path(__file__).resolve().parent
-KEYS = ['chronicle_ablation_data', 'global_format', 'chronicle_cohort', 'fractions', 'data_dir', 'targets',
-        'num_runs', 'runs', 'max_parallel', 'overwrite', 'hyperparameters']
+KEYS = ['data_path', 'patient_lists', 'fractions', 'data_dir', 'targets', 'num_runs', 'runs', 'max_parallel',
+        'overwrite', 'hyperparameters']
 # set by this script, not in hyperparameters
 RESERVED = ['dataset', 'target', 'run', 'train_frac', 'output_dir', 'output_dir_prefix', 'data_path']
 SPLITS = ['train', 'val', 'test']
 FRACTION_DIR = re.compile(r'^ablation_(?P<fraction>[0-9]+(?:\.[0-9]+)?)$')
 OUTPUT_PREFIX = 'patient_ablation/' # main.py writes to ../outputs/chronicle/<OUTPUT_PREFIX>ablation_<f>/<run folder>
 FINISHED = 'Test res of the best checkpoint' # written by main.py after the final test evaluation
+RUN_SOURCE_NAME = 'data_source.json'
 
 
 def load_config(path):
@@ -82,17 +88,22 @@ def load_config(path):
     missing, unknown = [k for k in KEYS if k not in cfg], [k for k in cfg if k not in KEYS]
     if missing or unknown:
         fail('missing keys '+str(missing)+', unknown keys '+str(unknown)+' (expected '+str(KEYS)+')')
-    for k in ['chronicle_ablation_data', 'global_format', 'data_dir']:
+    if cfg['patient_lists'] is None:
+        fail('patient_lists is not set: enter the folder of Chronicle\'s current patient ablation (one folder '
+             'ablation_<f> per fraction with train_patients.csv, val_patients.csv, test_patients.csv), the one '
+             'Chronicle\'s ablation runs were trained with. There is deliberately no default, so that no old '
+             'patient lists are used.')
+    for k in ['data_path', 'patient_lists', 'data_dir']:
         if not (isinstance(cfg[k], str) and cfg[k]):
             fail(k+' must be a path')
-    if cfg['chronicle_cohort'] is not None and not (isinstance(cfg['chronicle_cohort'], str) and cfg['chronicle_cohort']):
-        fail('chronicle_cohort must be null or a path')
+    if not cfg['data_path'].endswith('.pkl'):
+        fail('data_path must be the .pkl of preprocess_chronicle.py')
     fractions = cfg['fractions']
     if fractions is not None:
         if not (isinstance(fractions, list) and len(fractions)>0
                 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0<x<1 for x in fractions)):
-            fail('fractions must be null (every fraction of chronicle_ablation_data) or a non-empty list of numbers '
-                 'between 0 and 1, e.g. [0.1, 0.5]')
+            fail('fractions must be null (every fraction of patient_lists) or a non-empty list of numbers between 0 '
+                 'and 1, e.g. [0.1, 0.5]')
         if len({Fraction(str(x)) for x in fractions})<len(fractions):
             fail('fractions contains a fraction more than once')
     targets = cfg['targets']
@@ -132,40 +143,37 @@ def as_ids(values):
     return set(s.astype(str).tolist())
 
 
-def split_csv(fraction_dir, split):
-    """The one *_<split>.csv of a fraction folder (the file preprocess_chronicle.py reads)."""
-    paths = sorted(fraction_dir.glob('*_'+split+'.csv'))
-    if len(paths)!=1:
-        raise SystemExit('Expected one *_'+split+'.csv in '+str(fraction_dir)+', found '+str([p.name for p in paths]))
-    return paths[0]
+def list_path(folder, split):
+    """Chronicle's patient list of a split: splits/<split>_patients.csv or <split>_patients.csv."""
+    for path in [folder/'splits'/(split+'_patients.csv'), folder/(split+'_patients.csv')]:
+        if path.is_file():
+            return path
+    raise SystemExit('No '+split+'_patients.csv (or splits/'+split+'_patients.csv) in '+str(folder))
 
 
 def patient_list(folder, split):
-    """The patients of a split as Chronicle wrote them: splits/<split>_patients.csv (or <split>_patients.csv), with the
-    column patient_id, or (older versions of Chronicle's make_datasets.py, an unnamed pandas Series) the only column,
-    named "0"."""
-    for path in [folder/'splits'/(split+'_patients.csv'), folder/(split+'_patients.csv')]:
-        if path.is_file():
-            df = pd.read_csv(path)
-            if 'patient_id' in df.columns:
-                ids = df['patient_id']
-            elif list(df.columns)==['0']:
-                ids = df['0']
-            else:
-                raise SystemExit(str(path)+': expected a column patient_id (or only the column "0" of an unnamed '
-                                 'pandas Series), found '+str(list(df.columns)))
-            if ids.isna().any() or ids.duplicated().any():
-                raise SystemExit(str(path)+': missing or duplicate patient ids')
-            return as_ids(ids)
-    raise SystemExit('No splits/'+split+'_patients.csv in '+str(folder))
+    """The patients of a split as Chronicle wrote them: column patient_id, or (older versions of Chronicle's
+    make_datasets.py, an unnamed pandas Series) the only column, named "0"."""
+    path = list_path(folder, split)
+    df = pd.read_csv(path)
+    if 'patient_id' in df.columns:
+        ids = df['patient_id']
+    elif list(df.columns)==['0']:
+        ids = df['0']
+    else:
+        raise SystemExit(str(path)+': expected a column patient_id (or only the column "0" of an unnamed pandas '
+                         'Series), found '+str(list(df.columns)))
+    if ids.isna().any() or ids.duplicated().any():
+        raise SystemExit(str(path)+': missing or duplicate patient ids')
+    return as_ids(ids)
 
 
 def get_fractions(cfg):
     """[(name, folder)] of the fractions of the config, sorted by fraction: every folder ablation_<f> of
-    chronicle_ablation_data (fractions: null) or those of the list."""
-    root = Path(cfg['chronicle_ablation_data'])
+    patient_lists (fractions: null) or those of the list."""
+    root = Path(cfg['patient_lists'])
     if not root.is_dir():
-        raise SystemExit('chronicle_ablation_data '+str(root)+' does not exist')
+        raise SystemExit('patient_lists '+str(root)+' does not exist')
     found = {}
     for folder in sorted(root.iterdir()):
         match = FRACTION_DIR.match(folder.name)
@@ -177,97 +185,81 @@ def get_fractions(cfg):
                 raise SystemExit(str(folder)+': fraction not between 0 and 1')
             found[fraction] = folder
     if not found:
-        raise SystemExit('No folder ablation_<fraction> in chronicle_ablation_data '+str(root)+' (written by '
-                         'Chronicle: python -m analysis.ablation.make_datasets --mode patient)')
+        raise SystemExit('No folder ablation_<fraction> in patient_lists '+str(root)+' (written by Chronicle: '
+                         'python -m analysis.ablation.make_datasets --mode patient)')
     if cfg['fractions'] is None:
         wanted = sorted(found)
     else:
         wanted = sorted(Fraction(str(x)) for x in cfg['fractions'])
         if missing := [w for w in wanted if w not in found]:
-            raise SystemExit('fractions '+str([float(w) for w in missing])+' are not in chronicle_ablation_data '
-                             +str(root)+', which has '+str([found[f].name for f in sorted(found)]))
+            raise SystemExit('fractions '+str([float(w) for w in missing])+' are not in patient_lists '+str(root)
+                             +', which has '+str([found[f].name for f in sorted(found)]))
     return [(found[f].name, found[f]) for f in wanted]
 
 
 def check_inputs(cfg, fractions, verbose):
-    """Checks Chronicle's ablation datasets (see the header) and returns the targets of the cohort."""
-    if not Path(cfg['global_format']).is_file():
-        raise SystemExit('global_format '+cfg['global_format']+' does not exist')
+    """Checks the inputs that can be checked without loading the pickle (see the header); returns the targets."""
+    if not Path(cfg['data_path']).is_file():
+        raise SystemExit('data_path '+cfg['data_path']+' does not exist (the pickle of the normal STraTS runs, '
+                         'scripts/preprocess_chronicle.sbatch)')
+    targets = cohort_targets(cfg['data_path'])
     rows, ref = [], None
     for name, folder in fractions:
         def fail(message):
             raise SystemExit(str(folder)+': '+message)
         lists = {s:patient_list(folder, s) for s in SPLITS}
-        targets = None
-        for s in SPLITS:
-            columns = pd.read_csv(split_csv(folder, s), nrows=0).columns
-            t = list(target_columns(columns))
-            if targets is None:
-                targets = t
-            elif t!=targets:
-                fail('the targets of its *_'+s+'.csv differ from those of its *_train.csv')
-        if not targets:
-            fail('no targets (<T>_TIME / <T>_EVENT or label_* columns)')
         if not lists['train']:
             fail('no train patients')
         if (lists['train']&(lists['val']|lists['test'])) or (lists['val']&lists['test']):
             fail('a patient is in more than one split')
         if ref is None:
-            ref = {'name':name, 'val':lists['val'], 'test':lists['test'], 'targets':targets}
+            ref = {'name':name, 'val':lists['val'], 'test':lists['test']}
         else:
             for s in ['val', 'test']:
                 if lists[s]!=ref[s]:
                     fail('its '+s+' patients differ from those of '+ref['name']+' (every fraction must have the same '
                          'val and test patients)')
-            if targets!=ref['targets']:
-                fail('its targets differ from those of '+ref['name'])
         rows.append({'fraction':name, **{s+'_patients':len(lists[s]) for s in SPLITS}})
-    warnings = []
-    if cfg['chronicle_cohort'] is not None:
-        cohort = Path(cfg['chronicle_cohort'])
-        full = {s:patient_list(cohort, s) for s in SPLITS}
-        for s in ['val', 'test']:
-            if full[s]!=ref[s]:
-                warnings.append('WARNING: the '+s+' patients of the ablation datasets differ from those of '
-                                'chronicle_cohort '+str(cohort)+' ('+str(len(ref[s]-full[s]))+' not in it, '
-                                +str(len(full[s]-ref[s]))+' missing)')
-        for row, (name, folder) in zip(rows, fractions):
-            row['train_in_full_train'] = len(patient_list(folder, 'train')&full['train'])
-        rows.append({'fraction':'full ('+cohort.name+')', **{s+'_patients':len(full[s]) for s in SPLITS}})
     if verbose:
-        print('Chronicle\'s patient ablation: '+str(cfg['chronicle_ablation_data']))
+        print('Data (as the normal STraTS runs): '+str(Path(cfg['data_path']).resolve()))
+        print('Train patients per fraction: Chronicle\'s patient lists in '+str(Path(cfg['patient_lists']).resolve()))
         print(pd.DataFrame(rows).to_string(index=False))
-        print('Checked: val and test patients identical in every fraction, splits disjoint, same targets: '
-              +str(ref['targets']))
-        for w in warnings:
-            print(w)
-    return ref['targets']
+        print('Checked: val and test patients identical in every fraction, splits disjoint. Checked against the data '
+              'in the preparation job: val / test = those of the data, every train patient a train patient of the data.')
+        print('Targets of the data: '+str(targets))
+    return targets
 
 
 def get_tasks(cfg, verbose=False):
     """(fraction name, fraction folder, target, run) of every training run, in task order."""
     fractions = get_fractions(cfg)
-    cohort_targets = check_inputs(cfg, fractions, verbose)
+    data_targets = check_inputs(cfg, fractions, verbose)
     if cfg['targets']=='all':
-        targets = cohort_targets
+        targets = data_targets
     else:
-        if unknown := [t for t in cfg['targets'] if t not in cohort_targets]:
-            raise SystemExit('Targets not in the ablation datasets: '+str(unknown)+'. Targets: '+str(cohort_targets))
+        if unknown := [t for t in cfg['targets'] if t not in data_targets]:
+            raise SystemExit('Targets not in the data: '+str(unknown)+'. Targets: '+str(data_targets))
         targets = cfg['targets']
     runs = cfg['runs'] if cfg['runs'] is not None else list(range(1, cfg['num_runs']+1))
     return fractions, [(name, folder, target, run) for name, folder in fractions for target in targets for run in runs]
 
 
+def with_suffix(pkl, suffix):
+    """<pkl without .pkl><suffix>, as preprocess_chronicle.py / main.py name the files next to a pickle."""
+    return os.path.splitext(pkl)[0]+suffix
+
+
 def data_paths(cfg, name):
-    """The files of the preprocessed fraction (names as preprocess_chronicle.py writes them next to --out)."""
-    base = os.path.join(cfg['data_dir'], name)
-    return {'pkl':base+'.pkl', 'label_scalers':base+'_label_scalers.pkl', 'targets':base+'_targets.txt',
-            'source':base+'_source.json'}
+    """The files of the prepared fraction."""
+    pkl = os.path.join(cfg['data_dir'], name+'.pkl')
+    return {'pkl':pkl, 'label_scalers':with_suffix(pkl, '_label_scalers.pkl'), 'targets':with_suffix(pkl, '_targets.txt'),
+            'source':with_suffix(pkl, '_source.json')}
 
 
 def source_files(cfg, folder):
-    """Every input of the preprocessing of a fraction: path, size and modification time."""
-    paths = [split_csv(folder, s) for s in SPLITS]+[folder/'scalers'/'label_scalers.pkl', Path(cfg['global_format'])]
+    """Every input of the preparation of a fraction: path, size and modification time."""
+    paths = [Path(cfg['data_path']), Path(with_suffix(cfg['data_path'], '_label_scalers.pkl')),
+             Path(with_suffix(cfg['data_path'], '_targets.txt'))]+[list_path(folder, s) for s in SPLITS]
     out = []
     for p in paths:
         p = p.resolve()
@@ -279,66 +271,87 @@ def source_files(cfg, folder):
     return out
 
 
-def is_prepared(cfg, name, folder):
-    """Whether the fraction is preprocessed from its current Chronicle files."""
+def current_source(cfg, name, folder):
+    """The _source.json of the prepared fraction if it was prepared from the current files, else None."""
     paths = data_paths(cfg, name)
     if not (os.path.isfile(paths['pkl']) and os.path.isfile(paths['source'])):
-        return False
+        return None
     with open(paths['source']) as f:
-        return json.load(f).get('source')==source_files(cfg, folder)
+        source = json.load(f)
+    return source if source.get('source')==source_files(cfg, folder) else None
 
 
 def write_json(obj, path):
     """Atomically."""
-    tmp = path+'.tmp'+str(os.getpid())
+    tmp = str(path)+'.tmp'+str(os.getpid())
     with open(tmp, 'w') as f:
         json.dump(obj, f, indent=1)
     os.replace(tmp, path)
 
 
+def copy_atomic(src, dst):
+    tmp = dst+'.tmp'+str(os.getpid())
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
 def prepare(cfg, name, folder):
-    """Preprocess one fraction with preprocess_chronicle.py and check its patients (see the header)."""
+    """The data of one fraction: data_path with only the train patients of the fraction (see the header)."""
     paths = data_paths(cfg, name)
-    if is_prepared(cfg, name, folder):
-        print(name+': already preprocessed from the current Chronicle files, nothing to do ('+paths['pkl']+')')
+    if current_source(cfg, name, folder) is not None:
+        print(name+': already prepared from the current files, nothing to do ('+paths['pkl']+')')
         return
     os.makedirs(cfg['data_dir'], exist_ok=True)
     if os.path.exists(paths['source']): # no valid marker while the files are replaced
         os.remove(paths['source'])
     source = source_files(cfg, folder)
-    tmp = tempfile.mkdtemp(dir=cfg['data_dir'], prefix='.tmp_'+name+'_')
-    try:
-        out = os.path.join(tmp, os.path.basename(paths['pkl']))
-        cmd = [sys.executable, 'preprocess_chronicle.py', '--data_dir', str(folder), '--global_format',
-               cfg['global_format'], '--out', out]
-        print(name+': '+' '.join(cmd), flush=True)
-        subprocess.run(cmd, check=True, cwd=SRC)
-        if source_files(cfg, folder)!=source:
-            raise SystemExit(str(folder)+': Chronicle\'s files changed during the preprocessing, run it again')
 
-        # the patients of every split must be Chronicle's patients of that split
-        with open(out, 'rb') as f:
-            _, _, train_ids, val_ids, test_ids = pickle.load(f)
-        patients = {}
-        for s, ids in zip(SPLITS, [train_ids, val_ids, test_ids]):
-            ids, chronicle = as_ids(ids), patient_list(folder, s)
-            if extra := ids-chronicle:
-                raise SystemExit(name+': '+str(len(extra))+' '+s+' patients of the pickle are not in Chronicle\'s '
-                                 +s+' patients of '+str(folder)+', e.g. '+str(sorted(extra, key=str)[:5]))
-            patients[s] = {'chronicle':len(chronicle), 'strats':len(ids), 'without_schema_feature':len(chronicle-ids)}
-        print(name+': patients per split (Chronicle, in the pickle, left out without any feature of the schema): '
-              +str(patients), flush=True)
+    with open(cfg['data_path'], 'rb') as f:
+        data, oc, train_ids, val_ids, test_ids = pickle.load(f)
+    full = {'train':as_ids(train_ids), 'val':as_ids(val_ids), 'test':as_ids(test_ids)}
+    in_data = full['train']|full['val']|full['test']
+    lists = {s:patient_list(folder, s) for s in SPLITS}
+    patients = {}
+    for s in SPLITS:
+        # a patient of Chronicle's list must be in the same split of the data, or not in the data at all
+        if wrong := (lists[s]&in_data)-full[s]:
+            raise SystemExit(name+': '+str(len(wrong))+' of Chronicle\'s '+s+' patients are in another split of '
+                             +cfg['data_path']+', e.g. '+str(sorted(wrong, key=str)[:5]))
+        patients[s] = {'chronicle':len(lists[s]), 'in_data':len(lists[s]&in_data),
+                       'not_in_data':len(lists[s]-in_data)}
+    for s in ['val', 'test']:
+        if extra := full[s]-lists[s]:
+            raise SystemExit(name+': '+str(len(extra))+' '+s+' patients of '+cfg['data_path']+' are not in Chronicle\'s '
+                             +s+' patients of '+str(folder)+', e.g. '+str(sorted(extra, key=str)[:5]))
+    print(name+': patients per split (Chronicle\'s list, of them in the data, not in the data): '+str(patients), flush=True)
 
-        for key in ['pkl', 'label_scalers', 'targets']:
-            src = os.path.join(tmp, os.path.basename(paths[key]))
-            if os.path.exists(src):
-                os.replace(src, paths[key])
-            elif os.path.exists(paths[key]): # e.g. no label scalers: no stale copy of an earlier version
-                os.remove(paths[key])
-        write_json({'chronicle_dir':str(folder.resolve()), 'source':source, 'patients':patients}, paths['source'])
-        print(name+': saved '+paths['pkl'])
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    keep_train = lists['train']&full['train']
+    train_ids = np.asarray(train_ids)
+    train_new = train_ids[np.array([as_ids([i]).pop() in keep_train for i in train_ids], dtype=bool)] # order, dtype kept
+    assert len(train_new)==len(keep_train)
+    keep = as_ids(train_new)|full['val']|full['test']
+    def subset(df):
+        ids = df['ts_id']
+        return df.loc[ids.map(lambda i:as_ids([i]).pop() in keep) if ids.dtype==object else ids.isin(list(keep))]
+    data, oc = subset(data), subset(oc)
+    print(name+': '+str(len(train_new))+' of '+str(len(train_ids))+' train patients of the data, '+str(len(val_ids))
+          +' val, '+str(len(test_ids))+' test; '+str(len(data))+' observations', flush=True)
+
+    tmp = paths['pkl']+'.tmp'+str(os.getpid())
+    with open(tmp, 'wb') as f:
+        pickle.dump([data, oc, train_new, val_ids, test_ids], f)
+    os.replace(tmp, paths['pkl'])
+    for key, suffix in [('label_scalers', '_label_scalers.pkl'), ('targets', '_targets.txt')]:
+        src = with_suffix(cfg['data_path'], suffix)
+        if os.path.isfile(src):
+            copy_atomic(src, paths[key])
+        elif os.path.exists(paths[key]): # no stale copy
+            os.remove(paths[key])
+    if source_files(cfg, folder)!=source:
+        raise SystemExit(name+': the input files changed during the preparation, run it again')
+    write_json({'data_path':str(Path(cfg['data_path']).resolve()), 'patient_lists':str(folder.resolve()),
+                'source':source, 'patients':patients, 'train_patients_used':len(train_new)}, paths['source'])
+    print(name+': saved '+paths['pkl'])
 
 
 def task_argv(cfg, name, target, run):
@@ -375,7 +388,7 @@ def main():
     mode.add_argument('--check', action='store_true', help='check the inputs and print the fractions')
     mode.add_argument('--count', action='store_true', help='print "<#fractions> <#training runs> <max_parallel>"')
     mode.add_argument('--list', action='store_true', help='check the inputs and print the training runs')
-    mode.add_argument('--prepare', type=int, default=None, help='preprocess this fraction (SLURM array task id)')
+    mode.add_argument('--prepare', type=int, default=None, help='prepare the data of this fraction (SLURM array task id)')
     mode.add_argument('--task', type=int, default=None, help='run this training run (SLURM array task id)')
     # bounds of the SLURM array: must be exactly 0 to n-1, so that nothing is left out or run twice
     parser.add_argument('--array_min', type=int, default=None)
@@ -403,7 +416,8 @@ def main():
         if not 0<=args.prepare<len(fractions):
             raise SystemExit('Fraction '+str(args.prepare)+' out of range: the config has '+str(len(fractions)))
         name, folder = fractions[args.prepare]
-        print('Preprocessing '+str(args.prepare)+' of '+str(len(fractions))+': '+name+' ('+str(folder)+')', flush=True)
+        print('Preparing '+str(args.prepare)+' of '+str(len(fractions))+': '+name+' (train patients from '+str(folder)
+              +', data '+cfg['data_path']+')', flush=True)
         prepare(cfg, name, folder)
         return
 
@@ -420,15 +434,23 @@ def main():
     name, folder, target, run = tasks[task]
     print('Task '+str(task)+' of '+str(len(tasks))+': '+name+', target '+target+', run '+str(run)+'o'
           +str(cfg['num_runs']), flush=True)
-    if not is_prepared(cfg, name, folder):
-        raise SystemExit(name+' is not preprocessed from the current Chronicle files ('+data_paths(cfg, name)['pkl']
-                         +'): submit with "bash scripts/patient_ablation.sbatch", which preprocesses first')
+    source = current_source(cfg, name, folder)
+    if source is None:
+        raise SystemExit(name+' is not prepared from the current files ('+data_paths(cfg, name)['pkl']+'): submit with '
+                         '"bash scripts/patient_ablation.sbatch", which prepares the data first')
     argv = task_argv(cfg, name, target, run)
     out = run_folder(argv)
-    log = out/'log.txt'
-    if not cfg['overwrite'] and log.is_file() and FINISHED in log.read_text(errors='replace'):
-        print('Already finished, skipped (overwrite: false): '+str(out))
+    log, run_source = out/'log.txt', out/RUN_SOURCE_NAME
+    finished = log.is_file() and FINISHED in log.read_text(errors='replace')
+    same_data = run_source.is_file() and json.loads(run_source.read_text())==source
+    if finished and same_data and not cfg['overwrite']:
+        print('Already finished on the current data, skipped (overwrite: false): '+str(out))
         return
+    # a new run: a fresh log (an old one, e.g. of other data, must not count as finished), then the data it uses
+    for path in [log, run_source]:
+        if path.exists():
+            path.unlink()
+    write_json(source, run_source)
     print('python main.py '+' '.join(argv), flush=True)
     os.execv(sys.executable, [sys.executable, 'main.py']+argv)
 

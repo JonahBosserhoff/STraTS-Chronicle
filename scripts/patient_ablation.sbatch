@@ -1,11 +1,11 @@
 #!/bin/bash
-# Patient ablation of STraTS (src/patient_ablation.py): trained on every dataset of Chronicle's patient ablation (the
-# same train / val / test patients as Chronicle at every fraction), every fraction x target x run, one GPU per run.
+# Patient ablation of STraTS (src/patient_ablation.py): trained on the data of the normal runs with only the train
+# patients of each fraction of Chronicle's patient ablation, every fraction x target x run, one GPU per run.
 # Everything with one command, from the repo root (with bash, not sbatch):
 #
-#   bash scripts/patient_ablation.sbatch          # checks the inputs, submits the preprocessing (one CPU job per
-#                                                 # fraction, scripts/patient_ablation_prep.sbatch) and the training
-#                                                 # (job array, starts when the preprocessing has succeeded)
+#   bash scripts/patient_ablation.sbatch          # checks the inputs, submits the data preparation (one CPU job
+#                                                 # per fraction, scripts/patient_ablation_prep.sbatch) and the training
+#                                                 # (job array, starts when the preparation has succeeded)
 #   bash scripts/patient_ablation.sbatch --list   # checks the inputs and shows the training runs, submits nothing
 #   CONFIG=configs/other.yaml bash scripts/patient_ablation.sbatch   # another config (path relative to the repo root)
 #
@@ -24,7 +24,7 @@
 set -eo pipefail
 
 if [[ -z "${SLURM_JOB_ID:-}" ]]; then
-    # started with bash: check, then submit the preprocessing and the training (after it)
+    # started with bash: check, then submit the data preparation and the training (after it)
     repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
     cd "$repo"
     config=${CONFIG:-configs/patient_ablation.yaml}
@@ -48,8 +48,8 @@ if [[ -z "${SLURM_JOB_ID:-}" ]]; then
         --array=0-$(( num_tasks - 1 ))%"$max_parallel" --output=strats_pabl-%A_%a.out \
         "$repo/scripts/patient_ablation.sbatch")
     train=${train%%;*}
-    echo "Submitted: preprocessing job $prep ($num_fractions fractions), training job $train ($num_tasks runs, at" \
-         "most $max_parallel at a time, starts when the preprocessing has succeeded). Config copy: $snapshot"
+    echo "Submitted: data preparation job $prep ($num_fractions fractions), training job $train ($num_tasks runs, at" \
+         "most $max_parallel at a time, starts when the data preparation has succeeded). Config copy: $snapshot"
     exit 0
 fi
 

@@ -9,7 +9,7 @@ CHRONICLE_DATA_DIR=<chronicle-preprocess output dir> GLOBAL_FORMAT=<schema csv> 
 bash scripts/train_chronicle.sbatch          # configs/train_chronicle.yaml: targets, runs per target, hyperparameters
 sbatch scripts/external_validation.sbatch    # configs/external_validation.yaml
 sbatch scripts/ablation.sbatch               # configs/ablation.yaml: feature ablation of the trained models
-bash scripts/patient_ablation.sbatch         # configs/patient_ablation.yaml: patient ablation (Chronicle's datasets)
+bash scripts/patient_ablation.sbatch         # configs/patient_ablation.yaml: patient ablation (Chronicle's train patients)
 ```
 By default (`targets: all`, `num_runs: 5`) every label is trained 5 times with different seeds on the same
 splits; `num_runs: 1` trains one run per label.
@@ -102,7 +102,7 @@ Output in `outputs/chronicle/strats,...|target:<target>|train_frac:1.0|run:<r>o<
 | `src/modeling_strats.py` | variable dropout vectorized (same result as the loop over all variables, which is slow with Chronicle's ~800 variables) |
 | `src/external_validation.py`, `configs/external_validation.yaml` | new: inference of a trained model on an external cohort |
 | `src/ablation.py`, `configs/ablation.yaml` | new: feature ablation of the trained models on the test split |
-| `src/patient_ablation.py`, `configs/patient_ablation.yaml` | new: patient ablation, STraTS trained on every dataset of Chronicle's patient ablation (same patients per fraction) |
+| `src/patient_ablation.py`, `configs/patient_ablation.yaml` | new: patient ablation, STraTS trained on the normal data with the train patients of each fraction of Chronicle's patient ablation |
 | `src/train_chronicle.py`, `configs/train_chronicle.yaml` | new: training config -> one `main.py` call per target x run |
 | `scripts/preprocess_chronicle.sbatch`, `scripts/train_chronicle.sbatch`, `scripts/external_validation.sbatch`, `scripts/ablation.sbatch`, `scripts/patient_ablation.sbatch`, `scripts/patient_ablation_prep.sbatch` | SLURM scripts |
 | `.gitignore` | `data/` and `outputs/` are not tracked |
@@ -217,20 +217,19 @@ Output: `ablation_results.csv` (metric per model, p and mask draw, as in the tra
 header of `src/ablation.py`.
 
 ### Patient ablation
-Trains STraTS on every dataset of Chronicle's patient ablation (`python -m analysis.ablation.make_datasets --mode
-patient` in Chronicle: per fraction f a random f of Chronicle's train patients, Chronicle's val and test patients,
-scaled with scalers fitted on these train patients), every fraction x target x run, with one command:
+Trains STraTS on the data of the normal runs (`data/processed/chronicle.pkl`) with only the train patients of each
+fraction of Chronicle's patient ablation, every fraction x target x run, with one command:
 ```
-bash scripts/patient_ablation.sbatch           # checks, then submits preprocessing + training (after it)
+bash scripts/patient_ablation.sbatch           # checks, then submits data preparation + training (after it)
 bash scripts/patient_ablation.sbatch --list    # checks and lists the training runs, submits nothing
 ```
-STraTS reads Chronicle's own CSVs of every fraction (`chronicle_ablation_data` in `configs/patient_ablation.yaml`),
-so train, val and test patients and the scaling are exactly those of Chronicle's run of that fraction; nothing is
-drawn again. Before submitting, the script checks that val and test are the same patients in every fraction (and,
-with `chronicle_cohort`, those of the full cohort), and after preprocessing that every split holds only Chronicle's
-patients of that split. Hyperparameters as `configs/train_chronicle.yaml`. Output:
-`outputs/chronicle/patient_ablation/ablation_<f>/<run folder>/`, as a training run; finished runs are skipped when
-submitted again. Fraction 1.0 = the normal training runs. Details in the header of `src/patient_ablation.py`.
+Observations, targets, val / test patients and label scalers are exactly those of the normal runs; only the train
+patients come from Chronicle's lists (`patient_lists` in `configs/patient_ablation.yaml`, one folder `ablation_<f>`
+per fraction). Checked: Chronicle's val / test patients are the same in every fraction and exactly those of the data,
+and every train patient of a fraction is a train patient of the data. Hyperparameters as
+`configs/train_chronicle.yaml`. Output: `outputs/chronicle/patient_ablation/ablation_<f>/<run folder>/`, as a training
+run; runs finished on exactly the current data are skipped when submitted again. Fraction 1.0 = the normal training
+runs. Details in the header of `src/patient_ablation.py`.
 
 ### Differences to Chronicle
 - One target per model (single head); Chronicle trains all targets jointly (multi-task).

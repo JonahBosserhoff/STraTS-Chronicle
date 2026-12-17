@@ -165,49 +165,46 @@ sbatch --array=0-3 scripts/ablation.sbatch      # auf 4 GPUs verteilt (gleicher 
 ## Patienten-Ablation
 
 Wie gut wird STraTS mit weniger Trainingspatienten, im direkten Vergleich mit Chronicle? STraTS wird
-auf **jedem Datensatz von Chronicles Patienten-Ablation** trainiert (in Chronicle:
-`python -m analysis.ablation.make_datasets --mode patient`), für jede Fraktion, jedes Label und jeden Run.
-Alles mit einem Befehl:
+auf **denselben Daten wie der normale Lauf** (`data/processed/chronicle.pkl`) trainiert, aber pro
+Fraktion nur mit den Train-Patienten von Chronicles Patienten-Ablation. Das läuft für jede Fraktion,
+jedes Label und jeden Run, alles mit einem Befehl:
 
 ```bash
 bash scripts/patient_ablation.sbatch --list     # prüft die Eingaben, zeigt die Läufe, schickt nichts ab
-bash scripts/patient_ablation.sbatch            # prüft, dann Preprocessing + Training (startet danach)
+bash scripts/patient_ablation.sbatch            # prüft, dann Datenvorbereitung + Training (startet danach)
 ```
 
 ```yaml
-chronicle_ablation_data: /homes/.../ablation_study_patients_17_06   # = ablation_data von Chronicle
-global_format: /homes/.../global_format_essen_12_03.csv
-chronicle_cohort: /homes/.../essen_new_labels    # nur Prüfung (val/test = volle Kohorte?), null = keine
+data_path: ../data/processed/chronicle.pkl       # Daten des normalen STraTS-Laufs
+patient_lists: <Pfad>                            # PFLICHT: Ordner von Chronicles aktueller Patienten-Ablation
 fractions: null                                  # alle ablation_<f>-Ordner, oder z. B. [0.1, 0.5]
 targets: all
 num_runs: 1                                      # wie Chronicles Ablation: ein Lauf pro Fraktion und Label
-overwrite: false                                 # fertige Läufe beim erneuten Abschicken überspringen
+overwrite: false                                 # fertige Läufe (auf genau diesen Daten) überspringen
 hyperparameters: ...                             # wie configs/train_chronicle.yaml
 ```
 
-- **Dieselben Patienten wie Chronicle:** Es wird nichts neu gezogen. STraTS liest pro Fraktion genau
-  Chronicles CSVs `ablation_<f>/ablation_<f>_{train,val,test}.csv` (mit `preprocess_chronicle.py`, wie
-  die volle Kohorte). Train-, Val- und Test-Patienten und das Scaling (Scaler auf den Train-Patienten
-  der Fraktion gefittet, auch die Label-Scaler für Regressions-Vorhersagen in Originaleinheiten) sind
-  also die von Chronicles Lauf dieser Fraktion. Ordner `ablation_missing_*` (Chronicles
-  Daten-Ablation) werden ignoriert.
-- **Prüfungen vor dem Abschicken:** Jede Fraktion hat ihre CSVs und Patientenlisten (`splits/`), Val
-  und Test sind in jeder Fraktion dieselben Patienten, die Splits sind disjunkt, alle Fraktionen haben
-  dieselben Labels. Mit `chronicle_cohort` zusätzlich eine Warnung, falls Val/Test nicht die der vollen
-  Kohorte sind. Bei einem Fehler wird nichts abgeschickt. Nach dem Preprocessing wird geprüft, dass
-  jeder Split nur Chronicles Patienten dieses Splits enthält. Patienten ganz ohne Schema-Feature fallen
-  wie beim vollen Preprocessing raus (Anzahl im Log und in `ablation_<f>_source.json`).
-- **Ablauf:** Ein CPU-Job pro Fraktion (`scripts/patient_ablation_prep.sbatch`) schreibt
-  `data/processed/patient_ablation/ablation_<f>.pkl`. Eine Fraktion wird nur neu vorverarbeitet, wenn
-  sich Chronicles Dateien geändert haben. Das Training (ein `main.py`-Lauf pro Fraktion × Label × Run,
-  eine GPU, höchstens `max_parallel` gleichzeitig) startet erst, wenn alle Preprocessing-Jobs
-  erfolgreich waren (`afterok`), sonst wird es abgebrochen.
-- **Ergebnisse** in `outputs/chronicle/patient_ablation/ablation_<f>/<Run-Ordner>/`, genau wie ein
-  normaler Trainingslauf (`log.txt`, `checkpoint_best.bin`, `inference.pkl`, `predictions_test*.csv`).
-  Fraktion 1.0 sind die normalen Trainingsläufe in `outputs/chronicle/`. Logs:
-  `strats_pabl_prep-<job>_<fraktion>.out`, `strats_pabl-<job>_<task>.out`.
-- **Nach einem Fehler einfach nochmal abschicken:** Fertige Läufe (mit „Test res of the best
-  checkpoint“ im Log) werden übersprungen (`overwrite: false`).
+- **`patient_lists` muss gesetzt werden** (kein Default, damit nie alte Listen benutzt werden): der
+  Ordner von Chronicles aktueller Patienten-Ablation, mit der Chronicles Ablations-Läufe trainiert
+  wurden. Ohne Pfad bricht das Skript ab und schickt nichts ab.
+- **Daten = normaler Lauf:** Beobachtungen, Labels, Val-/Test-Patienten und Label-Scaler kommen
+  unverändert aus `data_path`. Aus `patient_lists` werden nur die Patientenlisten gelesen
+  (`train_patients.csv` usw. pro `ablation_<f>`, Spalte `patient_id` oder das ältere Format mit
+  Kopfzeile `0`). Es wird nichts neu gezogen. Ordner `ablation_missing_*` werden ignoriert.
+- **Prüfungen:** Vor dem Abschicken wird geprüft, dass Chronicles Val/Test in jeder Fraktion gleich
+  sind und dass die Splits disjunkt sind. Im Vorbereitungs-Job wird gegen die Daten geprüft: Chronicles
+  Val/Test müssen genau Val/Test der Daten sein, und jeder Train-Patient muss ein Train-Patient der
+  Daten sein. Bei einem Fehler startet das Training nicht. Patienten, die gar nicht in den Daten sind
+  (beim Preprocessing ohne Schema-Feature rausgefallen), werden gezählt (`ablation_<f>_source.json`).
+- **Ablauf:** Ein CPU-Job pro Fraktion schreibt `data/processed/patient_ablation/ablation_<f>.pkl`
+  (= `chronicle.pkl` nur mit den Train-Patienten der Fraktion). Das passiert nur neu, wenn sich
+  `chronicle.pkl` oder die Listen geändert haben. Das Training (ein `main.py`-Lauf pro Fraktion × Label
+  × Run) startet erst, wenn alle Vorbereitungs-Jobs erfolgreich waren.
+- **Ergebnisse** in `outputs/chronicle/patient_ablation/ablation_<f>/<Run-Ordner>/`, wie ein normaler
+  Trainingslauf, plus `data_source.json` (auf welchen Daten trainiert wurde). Fraktion 1.0 sind die
+  normalen Läufe in `outputs/chronicle/`.
+- **Nach einem Fehler einfach nochmal abschicken:** Ein Lauf wird nur übersprungen, wenn er fertig ist
+  und auf genau den aktuellen Daten trainiert wurde. Sonst wird er neu trainiert (neues `log.txt`).
 
 ## Run
 
@@ -234,7 +231,7 @@ sbatch scripts/external_validation.sbatch
 # Feature-Ablation (nur Inference): configs/ablation.yaml, dann
 sbatch scripts/ablation.sbatch
 
-# Patienten-Ablation (Training auf Chronicles Ablations-Datensätzen): configs/patient_ablation.yaml, dann (mit bash!)
+# Patienten-Ablation (normale Daten, Train-Patienten aus Chronicles Ablation): configs/patient_ablation.yaml, dann (mit bash!)
 bash scripts/patient_ablation.sbatch
 
 # *_raw.csv in fertigen Läufen nachträglich ergänzen (nur Inference, vorhandene Dateien bleiben unverändert)
@@ -331,7 +328,7 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
 | `src/evaluator_survival.py` | Metrik je Target-Typ (C-Index / Pearson r / ROC AUC), Mittel ± Std über die Ziehungen (auf skalierten Werten), Speichern der Vorhersagen (Regression in Originaleinheiten, wie Chronicle; `…_raw.csv` unskaliert) |
 | `src/external_validation.py`, `configs/external_validation.yaml`, `scripts/external_validation.sbatch` | Inference eines trainierten Modells auf einer externen Kohorte |
 | `src/ablation.py`, `configs/ablation.yaml`, `scripts/ablation.sbatch` | Feature-Ablation: Inference auf dem Test-Split mit einem Prozentsatz der Features maskiert |
-| `src/patient_ablation.py`, `configs/patient_ablation.yaml`, `scripts/patient_ablation.sbatch`, `scripts/patient_ablation_prep.sbatch` | Patienten-Ablation: Training auf jedem Datensatz von Chronicles Patienten-Ablation (dieselben Patienten pro Fraktion), Preprocessing + Training mit einem Befehl |
+| `src/patient_ablation.py`, `configs/patient_ablation.yaml`, `scripts/patient_ablation.sbatch`, `scripts/patient_ablation_prep.sbatch` | Patienten-Ablation: Training auf den normalen Daten mit den Train-Patienten jeder Fraktion von Chronicles Patienten-Ablation, Vorbereitung + Training mit einem Befehl |
 | `src/chronicle_runs.py` | Run-Ordner finden (`find_runs`) und Namen der Vorhersagedateien, für `ablation.py` und `inference.py` |
 | `src/inference.py`, `configs/inference.yaml`, `scripts/inference.sbatch` | Inference fertiger Läufe auf dem Test-Split, ergänzt `predictions_test_raw.csv` und `predictions_test_all_days_raw.csv` |
 | `src/train_chronicle.py`, `configs/train_chronicle.yaml`, `scripts/train_chronicle.sbatch` | Training: Config → ein `main.py`-Lauf pro Target × Run, als SLURM-Job-Array (eine GPU pro Lauf) |

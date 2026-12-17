@@ -1,7 +1,8 @@
 #!/bin/bash
-# Preprocessing of the patient ablation (src/patient_ablation.py --prepare), CPU only: one array task per fraction,
-# Chronicle's ablation_<f>/ -> data_dir/ablation_<f>.pkl. Submitted by "bash scripts/patient_ablation.sbatch" (before
-# the training), not on its own. A fraction already preprocessed from the current Chronicle files is skipped.
+# Data of the patient ablation (src/patient_ablation.py --prepare), CPU only: one array task per fraction,
+# data_path with only the train patients of ablation_<f> -> data_dir/ablation_<f>.pkl. Submitted by
+# "bash scripts/patient_ablation.sbatch" (before the training), not on its own. A fraction already prepared from the
+# current files is skipped.
 #SBATCH --job-name=strats_pabl_prep
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=64G
