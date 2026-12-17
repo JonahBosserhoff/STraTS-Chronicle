@@ -76,6 +76,9 @@ def parse_args() -> argparse.Namespace:
     ## chronicle: the preprocessed cohort (preprocess_chronicle.py --out), e.g. one dataset of the patient ablation;
     ## its label scalers are read from next to it (<name>_label_scalers.pkl). None = ../data/processed/chronicle.pkl
     parser.add_argument('--data_path', type=str, default=None)
+    ## chronicle: take the val / test cut days from the dataset of this pickle (the data of the normal run) instead of
+    ## drawing them, so that the patient ablation is validated / tested on the same days (dataset_chronicle.py)
+    parser.add_argument('--eval_cuts_from', type=str, default=None)
     ## splits evaluated at every validation besides val (comma-separated, '' for none). Only val
     ## selects the checkpoint, and evaluation draws no random numbers, so leaving out test changes
     ## neither training nor the final test result (with --dataset chronicle the best checkpoint is
@@ -122,7 +125,8 @@ if __name__ == "__main__":
     eval_splits = [s for s in args.eval_during_training.split(',') if s]
     assert set(eval_splits)<={'eval_train', 'test'} and (chronicle or eval_splits==['eval_train', 'test']), \
         '--eval_during_training: subset of eval_train,test, and only with --dataset chronicle'
-    assert chronicle or args.data_path is None, '--data_path only with --dataset chronicle'
+    assert chronicle or (args.data_path is None and args.eval_cuts_from is None), \
+        '--data_path / --eval_cuts_from only with --dataset chronicle'
     if chronicle:
         assert args.model_type in ['strats', 'istrats'] and not args.pretrain \
             and args.load_ckpt_path is None, 'chronicle: only supervised STraTS / iSTraTS'

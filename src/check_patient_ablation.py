@@ -5,8 +5,8 @@ every target, the test set is built exactly as main.py builds it (ChronicleDatas
 max_obs of the config) and compared with the one of data_path (the normal run):
 - test patients: the same? (STraTS takes its vocabulary from the train patients, so a test patient with only
   variables never seen by the train patients of a small fraction would drop out)
-- the num_eval_draws random test days per patient (predictions_test.csv): the same? (they are drawn after those of
-  eval_train, the first 2000 train patients, so they can shift if a fraction has fewer train patients with the target)
+- the num_eval_draws random test days per patient (predictions_test.csv): the same? (the training runs take them from
+  the normal run, main.py --eval_cuts_from, as built here; a day can only differ if it is no cut day in the fraction)
 predictions_test_all_days.csv always holds every test day with a target, whatever the drawn days.
 
     sbatch scripts/check_patient_ablation.sbatch                   (or: cd src && python check_patient_ablation.py)
@@ -30,17 +30,18 @@ class Quiet:
         pass
 
 
-class OnePickle:
-    """pickle.load for ChronicleDataset that keeps the last pickle in memory: every pickle is read once for all
-    targets (ChronicleDataset does not change the objects it loads)."""
+class PickleCache:
+    """pickle.load for ChronicleDataset that keeps the last two pickles in memory (the normal run's and one fraction's):
+    every pickle is read once for all targets (ChronicleDataset does not change the objects it loads)."""
     def __init__(self):
-        self.name, self.obj = None, None
+        self.objs = {}
 
     def load(self, f):
-        if f.name!=self.name:
-            self.name, self.obj = None, None # free the previous one first
-            self.obj, self.name = pickle.load(f), f.name
-        return self.obj
+        if f.name not in self.objs:
+            if len(self.objs)>=2:
+                self.objs.pop(next(k for k in self.objs if k!=self.keep))
+            self.objs[f.name] = pickle.load(f)
+        return self.objs[f.name]
 
 
 def main():
@@ -64,11 +65,12 @@ def main():
         targets = [t for t in targets if t in cfg['targets']]
     print('Normal run: '+cfg['data_path']+'; fractions: '+str([n for n, _ in paths])+'; '+str(setting), flush=True)
 
-    cache = OnePickle()
+    cache = PickleCache()
+    cache.keep = os.path.abspath(cfg['data_path'])
     dataset_chronicle.pickle = argparse.Namespace(load=cache.load) # only ChronicleDataset's pickle.load is cached
-    def test_set(path, target):
-        a = argparse.Namespace(dataset='chronicle', target=target, train_frac=1.0, data_path=path,
-                               logger=Quiet(), **setting)
+    def test_set(path, target, reference=None):
+        a = argparse.Namespace(dataset='chronicle', target=target, train_frac=1.0, data_path=os.path.abspath(path),
+                               eval_cuts_from=reference, logger=Quiet(), **setting)
         d = ChronicleDataset(a)
         ids = d.ts_ids[d.splits['test']].tolist()
         return set(ids), [dict(zip(ids, c.tolist())) for c in d.eval_cuts['test']], len(d.splits['eval_train'])
@@ -77,7 +79,7 @@ def main():
     num_diff = 0
     for name, path in paths:
         for t in targets:
-            patients, cuts, num_eval_train = test_set(path, t)
+            patients, cuts, num_eval_train = test_set(path, t, os.path.abspath(cfg['data_path'])) # as main.py
             ref_patients, ref_cuts, _ = reference[t]
             common = patients&ref_patients
             same = sum(c[p]==r[p] for c, r in zip(cuts, ref_cuts) for p in common)

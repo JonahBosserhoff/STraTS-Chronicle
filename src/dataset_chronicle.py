@@ -29,7 +29,17 @@ Otherwise as in dataset.py: only variables seen in the training set, values z-sc
 variable with train statistics, static variables in a separate demo vector. The training
 statistics (self.norm) are saved with the model, so external_validation.py can map an
 external cohort the same way.
+
+args.eval_cuts_from (main.py --eval_cuts_from, the patient ablation): another pickle, the data of the normal run. The
+val / test cut days are then not drawn but taken from the dataset of that pickle for the same target (its draws, with
+the same seed and num_eval_draws), so that a run with fewer train patients is validated and tested on exactly the same
+days as the normal run (drawn here, they would depend on the train patients: eval_train is drawn first from the same
+random numbers). A day that is not a cut day here (e.g. all its observations are of variables the train patients of
+this run never had) is drawn anew from the patient's cut days, as is a patient not in the other dataset; both are
+counted in the log.
 """
+import copy
+import gc
 import pickle
 
 import numpy as np
@@ -44,11 +54,20 @@ from utils import CycleIndex
 STATIC_VARIS = ['age_at_diagnosis', 'gender_female']
 
 
+class QuietLogger:
+    def write(self, *args, **kwargs):
+        pass
+
+
 class ChronicleDataset:
     def __init__(self, args, external=None) -> None:
         """external: None to train on the Chronicle splits, whose training statistics are kept in
         self.norm (saved with the model). For external validation (data, oc, norm): a cohort in the
         same format, normalized with the norm of the training run, as one split 'external'."""
+        # val / test cut days of the normal run (see the header), built first, so that only one dataset is in memory
+        reference_cuts = None
+        if external is None and getattr(args, 'eval_cuts_from', None) is not None:
+            reference_cuts = ChronicleDataset.reference_eval_cuts(args)
         if external is None:
             assert args.train_frac==1, 'The Chronicle benchmark uses the full Chronicle splits: pass --train_frac 1.0'
             # args.data_path: another pickle (main.py --data_path, inference.py); by default the one of
@@ -182,8 +201,53 @@ class ChronicleDataset:
 
         self.args = args
         self.eval_cuts = self.draw_eval_cuts()
+        if reference_cuts is not None:
+            self.use_reference_cuts(reference_cuts)
         if 'train' in self.splits:
             self.train_cycler = CycleIndex(self.splits['train'], args.train_batch_size)
+
+    @staticmethod
+    def reference_eval_cuts(args):
+        """The val / test cut days of the same target in the pickle args.eval_cuts_from: {split: one {ts_id: day}
+        per draw}."""
+        args.logger.write('\nVal / test cut days from '+str(args.eval_cuts_from)+' (target '+args.target+', seed '
+                          +str(args.seed)+', '+str(args.num_eval_draws)+' draws): building its dataset')
+        ref_args = copy.copy(args)
+        ref_args.data_path, ref_args.eval_cuts_from, ref_args.logger = args.eval_cuts_from, None, QuietLogger()
+        ref = ChronicleDataset(ref_args)
+        cuts = {split:[dict(zip(ref.ts_ids[ref.splits[split]].tolist(), draw.tolist())) for draw in ref.eval_cuts[split]]
+                for split in ['val', 'test']}
+        del ref
+        gc.collect()
+        return cuts
+
+    def use_reference_cuts(self, reference):
+        """Replace the val / test draws by those of the normal run (reference_eval_cuts), see the header."""
+        rng = np.random.default_rng([self.args.seed, 1]) # only for days that cannot be taken over
+        for split in ['val', 'test']:
+            ind = self.splits[split]
+            ids = self.ts_ids[ind].tolist()
+            ref_draws = reference[split]
+            assert len(ref_draws)==self.args.num_eval_draws
+            num_same, num_redrawn, new = 0, 0, []
+            for ref_draw in ref_draws:
+                cuts = []
+                for i, ts_id in zip(ind, ids):
+                    day = ref_draw.get(ts_id)
+                    pos = np.searchsorted(self.cut_days[i], day) if day is not None else None
+                    if day is not None and pos<len(self.cut_days[i]) and self.cut_days[i][pos]==day:
+                        cuts.append(self.cut_days[i][pos])
+                        num_same += 1
+                    else:
+                        cuts.append(rng.choice(self.cut_days[i]))
+                        num_redrawn += 1
+                new.append(np.array(cuts))
+            self.eval_cuts[split] = new
+            ref_ids = set(ref_draws[0])
+            self.args.logger.write(split+' cut days taken from the normal run: '+str(num_same)+' of '
+                                   +str(num_same+num_redrawn)+' (patient, draw); drawn anew: '+str(num_redrawn)
+                                   +'; patients of the normal run not here: '+str(len(ref_ids-set(ids)))
+                                   +', patients here not in the normal run: '+str(len(set(ids)-ref_ids)))
 
     def draw_eval_cuts(self):
         """num_eval_draws random cut days per patient of every evaluation split, drawn with the run's seed, so every

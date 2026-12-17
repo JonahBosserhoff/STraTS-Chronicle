@@ -42,10 +42,11 @@ prepared again only if one of these files changed.
 
 Training: every fraction x target x run is one run of main.py --dataset chronicle --data_path <data_dir>/ablation_<f>.pkl
 with the hyperparameters of the config, run tag <r>o<num_runs> (seed = seed + r), as train_chronicle.py does for the
-normal runs. Output: ../outputs/chronicle/patient_ablation/ablation_<f>/<run folder, named as in outputs/chronicle>/
+normal runs, and --eval_cuts_from data_path: the val / test days (num_eval_draws random days per patient) are those of
+the normal run, not drawn anew (they would depend on the train patients; see dataset_chronicle.py). Output: ../outputs/chronicle/patient_ablation/ablation_<f>/<run folder, named as in outputs/chronicle>/
 (log.txt, checkpoint_best.bin, inference.pkl, predictions_test*.csv, data_source.json = the _source.json of the data it
 was trained on). A run is skipped only if it has finished ("Test res of the best checkpoint" in its log.txt) on exactly
-the current data (its data_source.json), unless overwrite: true; otherwise its log.txt is started anew. Fraction 1.0 =
+the current data with exactly the current main.py arguments (its data_source.json), unless overwrite: true; otherwise its log.txt is started anew. Fraction 1.0 =
 the normal training runs in outputs/chronicle.
 """
 import argparse
@@ -69,7 +70,7 @@ SRC = Path(__file__).resolve().parent
 KEYS = ['data_path', 'patient_lists', 'fractions', 'data_dir', 'targets', 'num_runs', 'runs', 'max_parallel',
         'overwrite', 'hyperparameters']
 # set by this script, not in hyperparameters
-RESERVED = ['dataset', 'target', 'run', 'train_frac', 'output_dir', 'output_dir_prefix', 'data_path']
+RESERVED = ['dataset', 'target', 'run', 'train_frac', 'output_dir', 'output_dir_prefix', 'data_path', 'eval_cuts_from']
 SPLITS = ['train', 'val', 'test']
 FRACTION_DIR = re.compile(r'^ablation_(?P<fraction>[0-9]+(?:\.[0-9]+)?)$')
 OUTPUT_PREFIX = 'patient_ablation/' # main.py writes to ../outputs/chronicle/<OUTPUT_PREFIX>ablation_<f>/<run folder>
@@ -356,7 +357,7 @@ def prepare(cfg, name, folder):
 
 def task_argv(cfg, name, target, run):
     """Arguments of main.py for one training run: those of train_chronicle.py, plus the data and output folder."""
-    return main_args(cfg, target, run)+['--data_path', data_paths(cfg, name)['pkl'],
+    return main_args(cfg, target, run)+['--data_path', data_paths(cfg, name)['pkl'], '--eval_cuts_from', cfg['data_path'],
                                         '--output_dir_prefix', OUTPUT_PREFIX+name+'/']
 
 
@@ -442,7 +443,8 @@ def main():
     out = run_folder(argv)
     log, run_source = out/'log.txt', out/RUN_SOURCE_NAME
     finished = log.is_file() and FINISHED in log.read_text(errors='replace')
-    same_data = run_source.is_file() and json.loads(run_source.read_text())==source
+    marker = {'data':source, 'main_args':argv} # the data and the exact arguments the run is trained with
+    same_data = run_source.is_file() and json.loads(run_source.read_text())==marker
     if finished and same_data and not cfg['overwrite']:
         print('Already finished on the current data, skipped (overwrite: false): '+str(out))
         return
@@ -450,7 +452,7 @@ def main():
     for path in [log, run_source]:
         if path.exists():
             path.unlink()
-    write_json(source, run_source)
+    write_json(marker, run_source)
     print('python main.py '+' '.join(argv), flush=True)
     os.execv(sys.executable, [sys.executable, 'main.py']+argv)
 

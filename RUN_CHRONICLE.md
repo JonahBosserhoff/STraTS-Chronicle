@@ -203,6 +203,10 @@ hyperparameters: ...                             # wie configs/train_chronicle.y
 - **Ergebnisse** in `outputs/chronicle/patient_ablation/ablation_<f>/<Run-Ordner>/`, wie ein normaler
   Trainingslauf, plus `data_source.json` (auf welchen Daten trainiert wurde). Fraktion 1.0 sind die
   normalen Läufe in `outputs/chronicle/`.
+- **Gleiche Val-/Testtage wie der normale Lauf:** Jeder Lauf bekommt `--eval_cuts_from chronicle.pkl`. Die 10
+  zufälligen Val- und Testtage pro Patient werden nicht neu gezogen, sondern aus dem normalen Lauf
+  übernommen (neu gezogen hingen sie von den Train-Patienten ab). Das Log zeigt, wie viele übernommen
+  wurden (`test cut days taken from the normal run: … of …`).
 - **Gleiche Testdaten prüfen** (ohne Training, sobald die Vorbereitungs-Jobs fertig sind):
   `sbatch scripts/check_patient_ablation.sbatch`. Für jede Fraktion × Label werden Testpatienten und die
   10 gezogenen Testtage mit dem normalen Lauf verglichen (`OK`/`DIFF` pro Zeile in
@@ -277,6 +281,8 @@ vektorisierte Variable-Dropout-Schleife in `modeling_strats.py` (gleiches Ergebn
   - `--data_path` (Default: `data/processed/chronicle.pkl`): ein anderes vorverarbeitetes Pickle, z. B. eine
     Fraktion der Patienten-Ablation. Die Label-Scaler werden dann daneben gelesen
     (`<name>_label_scalers.pkl`). Nur mit `--dataset chronicle`.
+  - `--eval_cuts_from` (Default: keins): Val-/Testtage aus dem Datensatz dieses Pickles übernehmen statt
+    sie zu ziehen (Patienten-Ablation). Ohne die Option ist alles wie vorher.
   - `--eval_during_training` (Default `eval_train,test` = Originalverhalten): welche Splits
     neben val bei jeder Validierung ausgewertet werden. Ein anderer Wert ist nur mit
     `--dataset chronicle` erlaubt.
