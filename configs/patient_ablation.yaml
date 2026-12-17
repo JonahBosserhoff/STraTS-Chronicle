@@ -15,7 +15,7 @@ data_path: ../data/processed/chronicle.pkl
 # trained with. Only the patient lists are read from it: one folder ablation_<f> per fraction with train_patients.csv,
 # val_patients.csv, test_patients.csv (in splits/ or directly). Its val / test patients must be exactly those of
 # data_path (checked; otherwise the training does not start). null = nothing is submitted (error message).
-patient_lists: null
+patient_lists: /homes/jbosserhoff/Chronicle/data/ablation_patients
 
 # null = every fraction in patient_lists (0.1 ... 0.9), or a list, e.g. [0.1, 0.5].
 # Fraction 1.0 are the normal training runs (outputs/chronicle).
